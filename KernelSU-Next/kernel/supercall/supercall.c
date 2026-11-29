@@ -92,6 +92,13 @@ int ksu_install_fd(void)
     return ksu_install_fd_with_permissions(O_CLOEXEC, 0);
 }
 
+/* Survives exec so ksud children of the manager inherit the driver fd;
+ * on 4.14 their seccomp filter still blocks the reboot magic. */
+int ksu_install_fd_inherit(void)
+{
+    return ksu_install_fd_with_permissions(0, 0);
+}
+
 int ksu_install_su_fd(void)
 {
     // This descriptor must be installed after the exec into ksud.
