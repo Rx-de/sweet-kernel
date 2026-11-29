@@ -68,4 +68,12 @@ typedef unsigned int __poll_t;
 #endif
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
+/* ktime_get_boottime_ts64() replaced get_monotonic_boottime64() in 5.6. */
+#include <linux/timekeeping.h>
+#ifndef ktime_get_boottime_ts64
+#define ktime_get_boottime_ts64(ts) get_monotonic_boottime64(ts)
+#endif
+#endif
+
 #endif /* __KSU_COMPAT_4_14_H */
