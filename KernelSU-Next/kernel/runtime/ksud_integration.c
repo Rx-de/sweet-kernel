@@ -541,7 +541,12 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user,
                                         const char __user *const __user *argv_user,
                                         bool second_stage_ok)
 {
-    struct user_arg_ptr argv = { .ptr.native = argv_user };
+    struct user_arg_ptr argv = {
+#ifdef CONFIG_COMPAT
+        .is_compat = false,
+#endif
+        .ptr.native = argv_user,
+    };
     char path[32];
     long ret;
     unsigned long addr;
