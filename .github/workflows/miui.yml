@@ -34,5 +34,4 @@ jobs:
           curl -s https://raw.githubusercontent.com/Rx-de/script/main/miui.sh > miui.sh
           sed -i 's/head -n 1/sed -n 1p/g' miui.sh
           chmod +x miui.sh
-          set -o pipefail
-          bash miui.sh 2>&1 | grep -v -E 'LLVM ERROR: IO failure.*Broken pipe|warning: storing the address of local variable.*check_top'
+          bash ci-filter.sh
