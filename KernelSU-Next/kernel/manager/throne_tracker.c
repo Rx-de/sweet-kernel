@@ -85,13 +85,13 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
 		pr_err("Failed to get package name from apk dir path: %s\n", dir_path);
 		return;
 	}
-	pr_info("manager pkg: %s\n", pkg);
+	pr_notice("manager pkg: %s\n", pkg);
 	target_pkg = pkg;
 #endif
 
 	list_for_each_entry (np, list, list) {
 		if (strncmp(np->package, target_pkg, KSU_MAX_PACKAGE_NAME) == 0) {
-			pr_info("Crowning manager: %s(uid=%d)\n", target_pkg, np->uid);
+			pr_notice("Crowning manager: %s(uid=%d)\n", target_pkg, np->uid);
 			ksu_set_manager_appid(np->uid);
 			break;
 		}
@@ -156,7 +156,7 @@ static FILLDIR_RETURN_TYPE my_actor(struct dir_context *ctx, const char *name, i
 
 	if (d_type == DT_DIR && namelen >= 8 && !strncmp(name, "vmdl", 4) &&
 		!strncmp(name + namelen - 4, ".tmp", 4)) {
-		pr_info("Skipping directory: %.*s\n", namelen, name);
+		pr_notice("Skipping directory: %.*s\n", namelen, name);
 		return FILLDIR_ACTOR_CONTINUE; // Skip staging package
 	}
 
@@ -231,7 +231,7 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
 			if (!data_app_magic) {
 				if (file->f_inode->i_sb->s_magic) {
 					data_app_magic = file->f_inode->i_sb->s_magic;
-					pr_info("%s: dir: %s got magic! 0x%lx\n", __func__, pos->dirpath, data_app_magic);
+					pr_notice("%s: dir: %s got magic! 0x%lx\n", __func__, pos->dirpath, data_app_magic);
 				} else {
 					filp_close(file, NULL);
 					goto skip_iterate;
@@ -239,7 +239,7 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
 			}
 
 			if (file->f_inode->i_sb->s_magic != data_app_magic) {
-				pr_info("%s: skip: %s magic: 0x%lx expected: 0x%lx\n", __func__, pos->dirpath,
+				pr_notice("%s: skip: %s magic: 0x%lx expected: 0x%lx\n", __func__, pos->dirpath,
 					file->f_inode->i_sb->s_magic, data_app_magic);
 				filp_close(file, NULL);
 				goto skip_iterate;
@@ -253,7 +253,7 @@ static void search_manager(const char *path, int depth, struct list_head *uid_da
 				goto skip_iterate;
 
 			bool is_manager = is_manager_apk(candidate_path);
-			pr_info("Found manager base.apk at path: %s, is_manager: %d\n", candidate_path, is_manager);
+			pr_notice("Found manager base.apk at path: %s, is_manager: %d\n", candidate_path, is_manager);
 
 			// Only crown if verification passes
 			if (unlikely(!is_manager))
@@ -380,7 +380,7 @@ void track_throne(bool prune_only)
 	if (manager_package_uid == KSU_INVALID_APPID) {
 		cached_manager_apk_path[0] = 0;
 		if (ksu_is_manager_appid_valid()) {
-			pr_info("manager is uninstalled, invalidate it!\n");
+			pr_notice("manager is uninstalled, invalidate it!\n");
 			ksu_invalidate_manager_uid();
 			// Do not return here: replacing a manager uninstalls the old
 			// package and installs the new one, and a single packages.list
@@ -397,13 +397,13 @@ void track_throne(bool prune_only)
 			need_rescan = true;
 		} else if (unlikely(np->uid != ksu_get_manager_appid())) {
 			// this should not happen in normal android system
-			pr_info("manager uid changed, invalidate it!\n");
+			pr_notice("manager uid changed, invalidate it!\n");
 			cached_manager_apk_path[0] = 0;
 			ksu_invalidate_manager_uid();
 			need_rescan = true;
 		} else {
 			// uid unchanged, skip
-			pr_info("manager uid unchanged, skip search!\n");
+			pr_notice("manager uid unchanged, skip search!\n");
 		}
 	}
 
@@ -414,7 +414,7 @@ void track_throne(bool prune_only)
 			int ret = kern_path(cached_manager_apk_path, 0, &p);
 			if (ret == 0) {
 				// skip search
-				pr_info("manager apk path unchanged, skip search!\n");
+				pr_notice("manager apk path unchanged, skip search!\n");
 				path_put(&p);
 				goto prune;
 			} else if (ret != -ENOENT) {
@@ -422,12 +422,12 @@ void track_throne(bool prune_only)
 			}
 		}
 #ifdef KSU_MANAGER_PACKAGE
-		pr_info("Searching manager " KSU_MANAGER_PACKAGE "...\n");
+		pr_notice("Searching manager " KSU_MANAGER_PACKAGE "...\n");
 #else
-		pr_info("Searching manager...\n");
+		pr_notice("Searching manager...\n");
 #endif
 		search_manager("/data/app", 2, &uid_list);
-		pr_info("Search manager finished\n");
+		pr_notice("Search manager finished\n");
 	}
 
 prune:

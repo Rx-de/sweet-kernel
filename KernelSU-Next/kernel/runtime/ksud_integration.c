@@ -172,7 +172,7 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv,
         unlikely(!memcmp(path, system_bin_init, sizeof(system_bin_init) - 1) && argv)) {
         char buf[16];
         if (!init_second_stage_executed && check_argv(*argv, 1, "second_stage", buf, sizeof(buf))) {
-            pr_info("/system/bin/init second_stage executed\n");
+            pr_notice("/system/bin/init second_stage executed\n");
             ksu_preinit_release();
             ksu_selinux_hide_handle_second_stage();
             apply_kernelsu_rules();
@@ -191,7 +191,7 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv,
         /* 4.14: execve path/argv are already verified by the caller diagnostic;
          * do not let a compat argv misread block post-fs-data startup. */
         if (argv_ok || !second_stage_ok) {
-            pr_info("exec zygote, /data prepared, second_stage: %d\n", init_second_stage_executed);
+            pr_notice("exec zygote, /data prepared, second_stage: %d\n", init_second_stage_executed);
             ksu_preinit_release();
             on_post_fs_data();
             first_zygote = false;
@@ -249,7 +249,7 @@ static void load_module_rc_once(void)
         return;
     loaded = true;
     if (ksu_no_custom_rc) {
-        pr_info("custom rc is disabled\n");
+        pr_notice("custom rc is disabled\n");
         return;
     }
 
@@ -257,7 +257,7 @@ static void load_module_rc_once(void)
 
     f = open_module_rc(&path);
     if (IS_ERR(f)) {
-        pr_info("module rc: open %s failed: %ld\n", path, PTR_ERR(f));
+        pr_notice("module rc: open %s failed: %ld\n", path, PTR_ERR(f));
         goto out_revert_creds;
     }
 
@@ -288,7 +288,7 @@ static void load_module_rc_once(void)
     }
 
     module_rc_len = r;
-    pr_info("module rc: loaded %zu bytes from %s\n", module_rc_len, path);
+    pr_notice("module rc: loaded %zu bytes from %s\n", module_rc_len, path);
 
 out_close_file:
     filp_close(f, NULL);
@@ -325,7 +325,7 @@ static ssize_t read_proxy(struct file *file, char __user *buf, size_t count, lof
     if (ksu_rc_pos >= ksu_rc_len && module_rc_pos >= module_rc_len) {
         return ret;
     }
-    pr_info("read_proxy: orig read finished, start append rc\n");
+    pr_notice("read_proxy: orig read finished, start append rc\n");
 
 append_ksu_rc:
     if (ksu_rc_pos < ksu_rc_len) {
@@ -334,14 +334,14 @@ append_ksu_rc:
             append_count = count - ret;
         // copy_to_user returns the number of bytes that could not be copied
         if (copy_to_user(buf + ret, KERNEL_SU_RC + ksu_rc_pos, append_count)) {
-            pr_info("read_proxy: append error, totally appended %ld\n", ksu_rc_pos);
+            pr_notice("read_proxy: append error, totally appended %ld\n", ksu_rc_pos);
             return ret;
         }
-        pr_info("read_proxy: append static %zu\n", append_count);
+        pr_notice("read_proxy: append static %zu\n", append_count);
         ksu_rc_pos += append_count;
         ret += append_count;
         if (ksu_rc_pos == ksu_rc_len)
-            pr_info("read_proxy: static append done\n");
+            pr_notice("read_proxy: static append done\n");
     }
 
 append_module_rc:
@@ -350,14 +350,14 @@ append_module_rc:
         if (append_count > count - ret)
             append_count = count - ret;
         if (copy_to_user(buf + ret, module_rc_buf + module_rc_pos, append_count)) {
-            pr_info("read_proxy: module append error, totally appended %zd\n", module_rc_pos);
+            pr_notice("read_proxy: module append error, totally appended %zd\n", module_rc_pos);
             return ret;
         }
-        pr_info("read_proxy: append module %zu\n", append_count);
+        pr_notice("read_proxy: append module %zu\n", append_count);
         module_rc_pos += append_count;
         ret += append_count;
         if (module_rc_pos == (ssize_t)module_rc_len) {
-            pr_info("read_proxy: module append done\n");
+            pr_notice("read_proxy: module append done\n");
             free_module_rc();
         }
     }
@@ -381,21 +381,21 @@ static ssize_t read_iter_proxy(struct kiocb *iocb, struct iov_iter *to)
     if (ksu_rc_pos >= ksu_rc_len && module_rc_pos >= module_rc_len) {
         return ret;
     }
-    pr_info("read_iter_proxy: orig read finished, start append rc\n");
+    pr_notice("read_iter_proxy: orig read finished, start append rc\n");
 
 append_ksu_rc:
     if (ksu_rc_pos < ksu_rc_len) {
         // copy_to_iter returns the number of bytes successfully copied
         append_count = copy_to_iter(KERNEL_SU_RC + ksu_rc_pos, ksu_rc_len - ksu_rc_pos, to);
         if (!append_count) {
-            pr_info("read_iter_proxy: append error, totally appended %ld\n", ksu_rc_pos);
+            pr_notice("read_iter_proxy: append error, totally appended %ld\n", ksu_rc_pos);
             return ret;
         }
-        pr_info("read_iter_proxy: append static %zu\n", append_count);
+        pr_notice("read_iter_proxy: append static %zu\n", append_count);
         ksu_rc_pos += append_count;
         ret += append_count;
         if (ksu_rc_pos == ksu_rc_len) {
-            pr_info("read_iter_proxy: static append done\n");
+            pr_notice("read_iter_proxy: static append done\n");
         }
     }
 
@@ -403,14 +403,14 @@ append_module_rc:
     if (module_rc_pos < module_rc_len) {
         append_count = copy_to_iter(module_rc_buf + module_rc_pos, module_rc_len - module_rc_pos, to);
         if (!append_count) {
-            pr_info("read_iter_proxy: module append error, appended %zd\n", module_rc_pos);
+            pr_notice("read_iter_proxy: module append error, appended %zd\n", module_rc_pos);
             return ret;
         }
-        pr_info("read_iter_proxy: append module %zu\n", append_count);
+        pr_notice("read_iter_proxy: append module %zu\n", append_count);
         module_rc_pos += append_count;
         ret += append_count;
         if (module_rc_pos == (ssize_t)module_rc_len) {
-            pr_info("read_iter_proxy: module append done\n");
+            pr_notice("read_iter_proxy: module append done\n");
             free_module_rc();
         }
     }
@@ -464,7 +464,7 @@ static void ksu_install_rc_hook(struct file *file)
 
     load_module_rc_once();
 
-    pr_info("read init.rc, comm: %s, rc_count: %zu, module_rc: %zu\n", current->comm, ksu_rc_len, module_rc_len);
+    pr_notice("read init.rc, comm: %s, rc_count: %zu, module_rc: %zu\n", current->comm, ksu_rc_len, module_rc_len);
 
     // Now we need to proxy the read and modify the result!
     // But, we can not modify the file_operations directly, because it's in read-only memory.
@@ -530,10 +530,10 @@ bool ksu_is_safe_mode()
     // stop hook first!
     ksu_stop_input_hook_runtime();
 
-    pr_info("volumedown_pressed_count: %d\n", volumedown_pressed_count);
+    pr_notice("volumedown_pressed_count: %d\n", volumedown_pressed_count);
     if (is_volumedown_enough(volumedown_pressed_count)) {
         // pressed over 3 times
-        pr_info("KEY_VOLUMEDOWN pressed max times, safe mode detected!\n");
+        pr_notice("KEY_VOLUMEDOWN pressed max times, safe mode detected!\n");
         safe_mode = true;
         return true;
     }
@@ -734,7 +734,7 @@ static void stop_init_rc_hook()
 {
     ksu_syscall_table_unhook(__NR_read);
     ksu_syscall_table_unhook(__NR_fstat);
-    pr_info("unregister init_rc syscall hook\n");
+    pr_notice("unregister init_rc syscall hook\n");
 }
 
 void ksu_stop_input_hook_runtime(void)
@@ -765,7 +765,7 @@ void __init ksu_ksud_init()
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     ret = register_kprobe(&input_event_kp);
-    pr_info("ksud: input_event_kp: %d\n", ret);
+    pr_notice("ksud: input_event_kp: %d\n", ret);
 #else
     /* 4.14: the input_event kprobe breaks the first gpio_keys report and
      * causes an undefined-instruction panic; safe-mode detection is skipped. */
