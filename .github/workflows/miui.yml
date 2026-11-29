@@ -28,5 +28,6 @@ jobs:
           export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
           export KCFLAGS="${KCFLAGS:-} -Wno-error=default-const-init-field-unsafe -Wno-error=default-const-init-var-unsafe"
           curl -s https://raw.githubusercontent.com/Rx-de/script/main/miui.sh > miui.sh
+          sed -i 's/head -n 1/sed -n 1p/g' miui.sh
           chmod +x miui.sh
           bash miui.sh
