@@ -143,7 +143,13 @@ void __init ksu_syscall_hook_manager_init(void)
     ksu_register_syscall_hook(__NR_faccessat, ksu_hook_faccessat);
 
 #ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#ifdef TRACEPOINTS_ENABLED
     ret = register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN);
+#else
+    /* 4.14 configs without CONFIG_TRACEPOINTS only generate the plain
+     * register_trace_##name() stub. */
+    ret = register_trace_sys_enter(ksu_sys_enter_handler, NULL);
+#endif
 #ifndef CONFIG_KRETPROBES
     ksu_mark_running_process_locked();
 #endif
