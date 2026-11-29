@@ -14,6 +14,7 @@
 
 #include "policy/allowlist.h"
 #include "hook/setuid_hook.h"
+#include "hook/syscall_hook.h"
 #include "klog.h" // IWYU pragma: keep
 #include "manager/manager_identity.h"
 #include "infra/seccomp_cache.h"
@@ -53,8 +54,28 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
     return 0;
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+typedef long (*ksu_414_setresuid_fn)(uid_t, uid_t, uid_t);
+static ksu_414_setresuid_fn orig_setresuid_414;
+
+static long ksu_sys_setresuid_414(uid_t ruid, uid_t euid, uid_t suid)
+{
+    uid_t old_uid = current_uid().val;
+    long ret = orig_setresuid_414(ruid, euid, suid);
+
+    if (ret >= 0)
+        ksu_handle_setresuid(old_uid, current_uid().val);
+    return ret;
+}
+#endif
+
 void __init ksu_setuid_hook_init(void)
 {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+    ksu_syscall_table_hook(__NR_setresuid, (syscall_fn_t)ksu_sys_setresuid_414,
+                           (syscall_fn_t *)&orig_setresuid_414);
+    pr_notice("setuid: 4.14 plain-arg setresuid hook installed\n");
+#endif
     ksu_kernel_umount_init();
 }
 

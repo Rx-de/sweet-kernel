@@ -266,9 +266,147 @@ long ksu_handle_execveat_sucompat(const char __user **filename_user, int orig_nr
 						 PT_REGS_SYSCALL_PARM4(regs), true, orig_nr, regs);
 }
 
+/* arm64 4.14 sys_call_table entries receive plain syscall arguments, so the
+ * pt_regs-based dispatcher hooks cannot be used. Install direct table hooks
+ * with the same semantics instead. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+typedef long (*ksu_414_execve_fn)(const char __user *, const char __user *const __user *,
+                                  const char __user *const __user *);
+typedef long (*ksu_414_execveat_fn)(int, const char __user *, const char __user *const __user *,
+                                    const char __user *const __user *, int);
+typedef long (*ksu_414_stat_fn)(int, const char __user *, void __user *, int);
+typedef long (*ksu_414_faccessat_fn)(int, const char __user *, int, int);
+
+static ksu_414_execve_fn orig_execve_414;
+static ksu_414_execveat_fn orig_execveat_414;
+static ksu_414_stat_fn orig_newfstatat_414;
+static ksu_414_faccessat_fn orig_faccessat_414;
+
+static bool ksu_414_is_su(const char __user *pathname)
+{
+	char path[sizeof(su_path) + 1];
+
+	if (!pathname)
+		return false;
+	memset(path, 0, sizeof(path));
+	if (strncpy_from_user_nofault(path, pathname, sizeof(path)) < 0)
+		return false;
+	return !memcmp(path, su_path, sizeof(su_path));
+}
+
+static long ksu_sys_newfstatat_414(int dirfd, const char __user *pathname, void __user *statbuf, int flags)
+{
+	const struct cred *old_cred;
+	long ret;
+
+	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(pathname) && is_ksud_exists()) {
+		ksu_compat_sulog('s');
+		old_cred = override_creds(ksu_cred);
+		ret = orig_newfstatat_414(dirfd, ksud_user_path(), statbuf, flags);
+		revert_creds(old_cred);
+		return ret;
+	}
+	return orig_newfstatat_414(dirfd, pathname, statbuf, flags);
+}
+
+static long ksu_sys_faccessat_414(int dirfd, const char __user *pathname, int mode, int flags)
+{
+	const struct cred *old_cred;
+	long ret;
+
+	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(pathname) && is_ksud_exists()) {
+		ksu_compat_sulog('a');
+		old_cred = override_creds(ksu_cred);
+		ret = orig_faccessat_414(dirfd, ksud_user_path(), mode, flags);
+		revert_creds(old_cred);
+		return ret;
+	}
+	return orig_faccessat_414(dirfd, pathname, mode, flags);
+}
+
+static long ksu_exec_su_414(const char __user *filename, const char __user *const __user *argv,
+                            const char __user *const __user *envp)
+{
+	struct file *ksud_file;
+	const struct cred *old_cred;
+	int tmp_fd;
+	long ret;
+
+	tmp_fd = get_unused_fd_flags(O_CLOEXEC);
+	if (tmp_fd < 0) {
+		pr_err("alloc tmp fd err: %d\n", tmp_fd);
+		return orig_execve_414(filename, argv, envp);
+	}
+
+	old_cred = override_creds(ksu_cred);
+	ksud_file = filp_open(KSUD_PATH, O_PATH, 0);
+	revert_creds(old_cred);
+	if (IS_ERR(ksud_file)) {
+		pr_err("open ksud err: %ld\n", PTR_ERR(ksud_file));
+		put_unused_fd(tmp_fd);
+		return orig_execve_414(filename, argv, envp);
+	}
+	fd_install(tmp_fd, ksud_file);
+
+	ksu_compat_sulog('x');
+	ret = escape_with_root_profile();
+	if (ret)
+		pr_err("escape_with_root_profile failed: %ld\n", ret);
+
+	ret = orig_execveat_414(tmp_fd, empty_user_path(), argv, envp, AT_EMPTY_PATH);
+	if (ret < 0) {
+		ksu_close_fd(tmp_fd);
+	} else {
+		ret = ksu_install_su_fd();
+		if (ret < 0)
+			pr_warn("install su session fd failed: %ld\n", ret);
+		ret = 0;
+	}
+	return ret;
+}
+
+static long ksu_sys_execve_414(const char __user *filename, const char __user *const __user *argv,
+                               const char __user *const __user *envp)
+{
+	const char __user *fn = (const char __user *)untagged_addr((unsigned long)filename);
+
+	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(fn))
+		return ksu_exec_su_414(filename, argv, envp);
+	return orig_execve_414(filename, argv, envp);
+}
+
+static long ksu_sys_execveat_414(int dirfd, const char __user *pathname,
+                                 const char __user *const __user *argv,
+                                 const char __user *const __user *envp, int flags)
+{
+	const char __user *fn;
+
+	if (dirfd != AT_FDCWD || flags)
+		return orig_execveat_414(dirfd, pathname, argv, envp, flags);
+	if (!pathname)
+		return orig_execveat_414(dirfd, pathname, argv, envp, flags);
+
+	fn = (const char __user *)untagged_addr((unsigned long)pathname);
+	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(fn))
+		return ksu_exec_su_414(pathname, argv, envp);
+	return orig_execveat_414(dirfd, pathname, argv, envp, flags);
+}
+#endif
+
 // sucompat: permitted process can execute 'su' to gain root access.
 void __init ksu_sucompat_init()
 {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+	ksu_syscall_table_hook(__NR_execve, (syscall_fn_t)ksu_sys_execve_414,
+	                       (syscall_fn_t *)&orig_execve_414);
+	ksu_syscall_table_hook(__NR_execveat, (syscall_fn_t)ksu_sys_execveat_414,
+	                       (syscall_fn_t *)&orig_execveat_414);
+	ksu_syscall_table_hook(__NR_newfstatat, (syscall_fn_t)ksu_sys_newfstatat_414,
+	                       (syscall_fn_t *)&orig_newfstatat_414);
+	ksu_syscall_table_hook(__NR_faccessat, (syscall_fn_t)ksu_sys_faccessat_414,
+	                       (syscall_fn_t *)&orig_faccessat_414);
+	pr_notice("sucompat: 4.14 plain-arg execve/stat hooks installed\n");
+#endif
 	if (ksu_register_feature_handler(&su_compat_handler)) {
 		pr_err("Failed to register su_compat feature handler\n");
 	}
