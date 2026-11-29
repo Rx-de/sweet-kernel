@@ -61,4 +61,11 @@ typedef unsigned int __poll_t;
 #endif
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+/* LSM blob helpers were introduced with the 5.13 blob unification. */
+#ifndef selinux_cred
+#define selinux_cred(cred) ((struct task_security_struct *)(cred)->security)
+#endif
+#endif
+
 #endif /* __KSU_COMPAT_4_14_H */
