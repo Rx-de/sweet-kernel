@@ -101,6 +101,18 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
     void *selected_origin = NULL;
     size_t i;
 #else
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+/* Linux 4.14 stores security_hook_heads entries and security_hook_list.list
+ * as list_head, while the generic code below uses hlist names. The layouts
+ * are compatible: hlist_head.first == list_head.next (offset 0) and
+ * hlist_node.pprev == list_head.prev. Map the names once instead of
+ * duplicating the whole hook path. */
+#define hlist_head list_head
+#define hlist_entry list_entry
+#define hlist_for_each_entry list_for_each_entry
+#define first next
+#define pprev prev
+#endif
     unsigned long heads_addr;
     struct hlist_head *head;
     struct security_hook_list *selected_entry = NULL;
@@ -341,19 +353,8 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
                 } else {
                     selected_entry = &hook->list;
                     hook->list.head = head;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
-                    /* 4.14 security_hook_heads entries are list_head, not
-                     * hlist_head. hlist_for_each_entry() reads
-                     * head->first, which aliases list_head.next here. */
                     hook->list.list.next = NULL;
-#else
-                    hook->list.list.next = NULL;
-#endif
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
-                    hook->list.list.pprev = (struct hlist_node **)head;
-#else
                     hook->list.list.pprev = &head->first;
-#endif
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
                     static const struct lsm_id ksu_lsm_id = { .name = "ksu", .id = 0 };
                     hook->list.lsmid = &ksu_lsm_id;
