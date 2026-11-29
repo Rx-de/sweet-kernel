@@ -26,6 +26,7 @@ jobs:
     - name: ready compile...
       run: |
           export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+          export KCFLAGS="${KCFLAGS:-} -Wno-default-const-init-field-unsafe"
           curl -s https://raw.githubusercontent.com/Rx-de/script/main/miui.sh > miui.sh
           chmod +x miui.sh
           bash miui.sh
