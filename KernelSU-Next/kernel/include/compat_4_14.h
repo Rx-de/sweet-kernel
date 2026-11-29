@@ -10,8 +10,18 @@ typedef unsigned int __poll_t;
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
-/* linux/poll.h on 4.14 does not pull in the EPOLL* constants. */
-#include <uapi/linux/eventpoll.h>
+/* 4.14's linux/poll.h does not pull in these EPOLL* masks. Do not include
+ * uapi/linux/eventpoll.h here: it references capable() before
+ * linux/capability.h is included by the including translation unit. */
+#ifndef EPOLLIN
+#define EPOLLIN 0x00000001
+#endif
+#ifndef EPOLLHUP
+#define EPOLLHUP 0x00000010
+#endif
+#ifndef EPOLLRDNORM
+#define EPOLLRDNORM 0x00000040
+#endif
 #endif
 
 #endif /* __KSU_COMPAT_4_14_H */
