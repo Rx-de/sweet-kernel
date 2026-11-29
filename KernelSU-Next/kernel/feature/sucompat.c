@@ -370,6 +370,8 @@ static long ksu_sys_execve_414(const char __user *filename, const char __user *c
 {
 	const char __user *fn = (const char __user *)untagged_addr((unsigned long)filename);
 
+	ksu_execve_hook_ksud_414(filename, argv);
+
 	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(fn))
 		return ksu_exec_su_414(filename, argv, envp);
 	return orig_execve_414(filename, argv, envp);
@@ -387,6 +389,9 @@ static long ksu_sys_execveat_414(int dirfd, const char __user *pathname,
 		return orig_execveat_414(dirfd, pathname, argv, envp, flags);
 
 	fn = (const char __user *)untagged_addr((unsigned long)pathname);
+
+	ksu_execve_hook_ksud_414(pathname, argv);
+
 	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(fn))
 		return ksu_exec_su_414(pathname, argv, envp);
 	return orig_execveat_414(dirfd, pathname, argv, envp, flags);

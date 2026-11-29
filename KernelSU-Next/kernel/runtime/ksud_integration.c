@@ -550,6 +550,12 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user, const 
     ksu_handle_execveat_ksud(path, &argv);
 }
 
+void ksu_execve_hook_ksud_414(const char __user *filename_user,
+                              const char __user *const __user *argv_user)
+{
+    ksu_execve_hook_ksud_common(filename_user, argv_user);
+}
+
 void ksu_execve_hook_ksud(const struct pt_regs *regs)
 {
     const char __user *filename_user = (const char __user *)PT_REGS_SYSCALL_PARM1(regs);
@@ -570,9 +576,9 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
  * the __arm64_sys_*(struct pt_regs *) wrapper ABI only arrived in 4.16 with
  * CONFIG_ARCH_HAS_SYSCALL_WRAPPER. */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
-/* Bionic/aarch64 userspace struct stat has st_size at 40.  The kernel's own
- * asm-generic struct stat inserts __pad1 and puts it at 48. */
-#define KSU_USER_STAT_SIZE_OFFSET 40
+/* Bionic/aarch64 userspace struct stat (asm-generic ABI, with __pad1) has
+ * st_size at 48.  probe_kernel_read() cannot touch user memory under PAN. */
+#define KSU_USER_STAT_SIZE_OFFSET 48
 #else
 #define KSU_USER_STAT_SIZE_OFFSET offsetof(struct stat, st_size)
 #endif
@@ -584,11 +590,11 @@ static void ksu_fstat_fix_size(void __user *statbuf)
     long size, new_size;
     size_t extra = ksu_rc_len + module_rc_len;
 
-    if (!copy_from_user_nofault(&size, st_size_ptr, sizeof(long))) {
+    if (!copy_from_user(&size, st_size_ptr, sizeof(long))) {
         new_size = size + extra;
         pr_notice("adding rc len: %ld -> %ld (static=%zu module=%zu)", size,
                   new_size, ksu_rc_len, module_rc_len);
-        if (!copy_to_user_nofault(st_size_ptr, &new_size, sizeof(long)))
+        if (!copy_to_user(st_size_ptr, &new_size, sizeof(long)))
             pr_notice("added rc len");
         else
             pr_err("add rc len failed: statbuf 0x%lx", (unsigned long)st_size_ptr);

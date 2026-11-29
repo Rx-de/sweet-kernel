@@ -8,6 +8,8 @@
 void ksu_ksud_init();
 void ksu_ksud_exit();
 
+void ksu_execve_hook_ksud_414(const char __user *filename_user,
+                              const char __user *const __user *argv_user);
 void ksu_execve_hook_ksud(const struct pt_regs *regs);
 void ksu_execveat_hook_ksud(const struct pt_regs *regs);
 void ksu_stop_input_hook_runtime(void);
