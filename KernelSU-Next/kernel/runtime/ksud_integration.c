@@ -32,21 +32,30 @@
 #include "preinit/preinit.h"
 
 // clang-format off
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* 4.14: the KSU SELinux domain cannot be registered safely (applying rules
+ * from the execve path deadlocks on policy_rwlock), so let init run ksud in
+ * its own domain instead of naming a non-existent seclabel. */
+#define KSU_INIT_EXEC "exec u:r:init:s0 root -- "
+#else
+#define KSU_INIT_EXEC "exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- "
+#endif
+
 static const char KERNEL_SU_RC[] =
     "\n"
     "on post-fs-data\n"
     "    start logd\n"
     // We should wait for the post-fs-data finish
-    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " post-fs-data\n"
+    "    " KSU_INIT_EXEC KSUD_PATH " post-fs-data\n"
     "\n"
     "on nonencrypted\n"
-    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " services\n"
+    "    " KSU_INIT_EXEC KSUD_PATH " services\n"
     "\n"
     "on property:vold.decrypt=trigger_restart_framework\n"
-    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " services\n"
+    "    " KSU_INIT_EXEC KSUD_PATH " services\n"
     "\n"
     "on property:sys.boot_completed=1\n"
-    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " boot-completed\n"
+    "    " KSU_INIT_EXEC KSUD_PATH " boot-completed\n"
     "\n"
     "\n";
 // clang-format on
@@ -148,7 +157,8 @@ fail:
     return false;
 }
 
-void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
+void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv,
+                              bool second_stage_ok)
 {
     static const char app_process[] = "/system/bin/app_process";
     static bool first_zygote = true;
@@ -158,7 +168,8 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
     static bool init_second_stage_executed = false;
 
     // https://cs.android.com/android/platform/superproject/+/android-16.0.0_r2:system/core/init/main.cpp;l=77
-    if (unlikely(!memcmp(path, system_bin_init, sizeof(system_bin_init) - 1) && argv)) {
+    if (second_stage_ok &&
+        unlikely(!memcmp(path, system_bin_init, sizeof(system_bin_init) - 1) && argv)) {
         char buf[16];
         if (!init_second_stage_executed && check_argv(*argv, 1, "second_stage", buf, sizeof(buf))) {
             pr_info("/system/bin/init second_stage executed\n");
@@ -526,7 +537,9 @@ bool ksu_is_safe_mode()
     return false;
 }
 
-static void ksu_execve_hook_ksud_common(const char __user *filename_user, const char __user *const __user *argv_user)
+static void ksu_execve_hook_ksud_common(const char __user *filename_user,
+                                        const char __user *const __user *argv_user,
+                                        bool second_stage_ok)
 {
     struct user_arg_ptr argv = { .ptr.native = argv_user };
     char path[32];
@@ -547,13 +560,15 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user, const 
         return;
     }
 
-    ksu_handle_execveat_ksud(path, &argv);
+    ksu_handle_execveat_ksud(path, &argv, second_stage_ok);
 }
 
 void ksu_execve_hook_ksud_414(const char __user *filename_user,
                               const char __user *const __user *argv_user)
 {
-    ksu_execve_hook_ksud_common(filename_user, argv_user);
+    /* 4.14: applying SELinux rules from the init execve path hangs boot;
+     * only the zygote branch (post-fs-data) is needed here. */
+    ksu_execve_hook_ksud_common(filename_user, argv_user, false);
 }
 
 void ksu_execve_hook_ksud(const struct pt_regs *regs)
@@ -561,7 +576,7 @@ void ksu_execve_hook_ksud(const struct pt_regs *regs)
     const char __user *filename_user = (const char __user *)PT_REGS_SYSCALL_PARM1(regs);
     const char __user *const __user *argv_user = (const char __user *const __user *)PT_REGS_PARM2(regs);
 
-    ksu_execve_hook_ksud_common(filename_user, argv_user);
+    ksu_execve_hook_ksud_common(filename_user, argv_user, true);
 }
 
 void ksu_execveat_hook_ksud(const struct pt_regs *regs)
@@ -569,7 +584,7 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
     const char __user *filename_user = (const char __user *)PT_REGS_PARM2(regs);
     const char __user *const __user *argv_user = (const char __user *const __user *)PT_REGS_PARM3(regs);
 
-    ksu_execve_hook_ksud_common(filename_user, argv_user);
+    ksu_execve_hook_ksud_common(filename_user, argv_user, true);
 }
 
 /* arm64 4.14 sys_call_table entries are called with plain syscall arguments;
