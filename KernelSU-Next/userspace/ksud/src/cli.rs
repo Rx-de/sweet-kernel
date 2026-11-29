@@ -3,14 +3,19 @@ use clap::Parser;
 use std::path::PathBuf;
 
 use android_logger::Config;
-use log::LevelFilter;
+use log::{LevelFilter, info};
 
 use crate::boot_patch::{BootPatchArgs, BootRestoreArgs};
-use crate::{apk_sign, assets, debug, defs, init_event, ksucalls, module, module_config, utils};
+use crate::lkm_image::BootPatchV2Args;
+use crate::module::regenerate_preinit;
+use crate::{
+    apk_sign, assets, debug, defs, init_event, ksu_uapi, ksucalls, module, module_config, sulog,
+    susfsd, utils, risk,
+};
 
 /// KernelSU Next userspace cli
 #[derive(Parser, Debug)]
-#[command(author, version = defs::VERSION_NAME, about, long_about = None)]
+#[command(author, version = defs::FULL_VERSION, about, long_about = None)]
 struct Args {
     #[command(subcommand)]
     command: Commands,
@@ -30,20 +35,50 @@ enum Commands {
     /// Trigger `service` event
     Services,
 
+    /// Run sulog reader daemon. Not for user. Use `ksud debug sulogd` to launch daemon.
+    #[command(hide = true)]
+    Sulogd,
+
     /// Trigger `boot-complete` event
     BootCompleted,
+
+    /// Load kernelsu.ko and execute late-load stage scripts
+    LateLoad {
+        /// Pass allow_shell=1 when loading kernelsu.ko
+        #[arg(long)]
+        allow_shell: bool,
+
+        /// Specify kernel KMI version instead of auto-detection
+        #[arg(long)]
+        kmi: Option<String>,
+
+        /// manager package name
+        #[arg(long, default_value_t = String::from("com.rifsxd.ksunext"))]
+        package_name: String,
+    },
+
+    /// Load a kernel module with kallsyms access
+    Insmod {
+        /// kernel module path
+        module: PathBuf,
+        /// module load parameters (e.g. key=val key2=val2)
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        params: Vec<String>,
+    },
 
     /// Install KernelSU Next userspace component to system
     Install {
         #[arg(long, default_value = None)]
-        magiskboot: Option<PathBuf>,
+        libadbroot: Option<PathBuf>,
     },
+
+    /// Unload KernelSU Next kernel module (LKM Only)
+    Unload,
 
     /// Uninstall KernelSU Next modules and itself(LKM Only)
     Uninstall {
-        /// magiskboot path, if not specified, will search from $PATH
-        #[arg(long, default_value = None)]
-        magiskboot: Option<PathBuf>,
+        #[arg(long, default_value_t = String::from("com.rifsxd.ksunext"))]
+        package_name: String,
     },
 
     /// SELinux policy Patch tool
@@ -70,6 +105,11 @@ enum Commands {
     /// Restore boot or init_boot images patched by KernelSU
     BootRestore(BootRestoreArgs),
 
+    /// Patch KernelSU into a boot image
+    ///
+    /// Always operates on a boot image; never selects init_boot or vendor_boot.
+    BootPatchV2(BootPatchV2Args),
+
     /// Show boot information
     BootInfo {
         #[command(subcommand)]
@@ -84,6 +124,30 @@ enum Commands {
     Kernel {
         #[command(subcommand)]
         command: Kernel,
+    },
+
+    /// Resetprop - Magisk-compatible system property tool
+    #[command(disable_help_flag = true)]
+    Resetprop {
+        /// Arguments passed to resetprop
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+
+    /// Manage initrc injection
+    Initrc {
+        #[command(subcommand)]
+        command: Initrc,
+    },
+
+    /// Emulate soft reboot (ksud; zygote)
+    #[command(name = "soft-reboot")]
+    SoftReboot,
+
+    /// Susfs management
+    Susfs {
+        #[command(subcommand)]
+        command: SusfsAction,
     },
 }
 
@@ -140,11 +204,25 @@ enum Debug {
     /// For testing
     Test,
 
+    /// Extract an embedded binary to a specified path
+    ExtractBinary {
+        /// binary name (e.g. busybox, resetprop, bootctl)
+        name: String,
+        /// destination file path
+        path: PathBuf,
+    },
+
     /// Process mark management
     Mark {
         #[command(subcommand)]
         command: MarkCommand,
     },
+
+    /// Launch sulogd daemon manually
+    Sulogd,
+
+    /// Get kernel info
+    Info,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -233,17 +311,52 @@ enum Module {
         id: String,
     },
 
-    /// current mount system
-    Mount,
+    /// check metemodule status
+    Metamodule,
 
     /// list all modules
     List,
 
+    /// preinit actions run before SELinux policy is loaded
+    Preinit {
+        #[command(subcommand)]
+        command: PreinitCmd,
+    },
+
     /// manage module configuration
     Config {
+        /// target internal module name (resolved as internal.<name>)
+        #[arg(long)]
+        internal: Option<String>,
         #[command(subcommand)]
         command: ModuleConfigCmd,
     },
+
+    /// manage module install-time risk detection
+    Risk {
+        #[command(subcommand)]
+        command: RiskCmd,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum PreinitCmd {
+    /// show per-module preinit state for the next boot
+    Status,
+    /// re-enable preinit after it was disabled by repeated failed boots
+    Reset,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum RiskCmd {
+    /// enable risk detection
+    Enable,
+
+    /// disable risk detection
+    Disable,
+
+    /// show risk detection status
+    Status,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -290,6 +403,21 @@ enum ModuleConfigCmd {
 
 #[derive(clap::Subcommand, Debug)]
 enum Profile {
+    /// print the app profile of <package-name> as JSON
+    Get {
+        /// package name, or "$" for the default non-root profile
+        package: String,
+        /// address this uid instead of the one the package currently has
+        #[arg(long)]
+        uid: Option<i32>,
+    },
+
+    /// set an app profile from the JSON that `get` prints
+    Set {
+        /// file to read, or "-" for stdin
+        file: Option<String>,
+    },
+
     /// get root profile's selinux policy of <package-name>
     GetSepolicy {
         /// package name
@@ -332,7 +460,7 @@ enum Profile {
 enum Feature {
     /// Get feature value and support status
     Get {
-        /// Feature ID or name (su_compat, kernel_umount)
+        /// Feature ID or name (su_compat, kernel_umount, sulog, adb_root, selinux_hide, shell_su_adb_only)
         id: String,
         /// Read from config file
         #[arg(long, default_value_t = false)]
@@ -350,9 +478,9 @@ enum Feature {
     /// List all available features
     List,
 
-    /// Check feature status (supported/unsupported/managed)
+    /// Check feature status (supported/unsupported/managed/forced)
     Check {
-        /// Feature ID or name (su_compat, kernel_umount)
+        /// Feature ID or name (su_compat, kernel_umount, sulog, adb_root, selinux_hide, shell_su_adb_only)
         id: String,
     },
 
@@ -398,6 +526,51 @@ enum UmountOp {
     Wipe,
 }
 
+#[derive(clap::Subcommand, Debug)]
+enum SusfsAction {
+    /// Load the embedded SUSFS guard LKM for the detected or specified KMI
+    Load {
+        /// Specify kernel KMI version instead of auto-detection
+        #[arg(long)]
+        kmi: Option<String>,
+    },
+    /// Unload the SUSFS guard LKM
+    Unload,
+    /// Configure automatic SUSFS LKM loading during post-fs-data
+    Autoload {
+        #[command(subcommand)]
+        command: SusfsAutoloadAction,
+    },
+    /// Show if susfs is supported
+    Support,
+    /// Show susfs version
+    Version,
+    /// Show susfs variant
+    Variant,
+    /// Show enabled features
+    Features,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum SusfsAutoloadAction {
+    /// Enable auto-load and save a KMI fallback
+    Enable {
+        /// KMI to use if boot-time KMI detection fails
+        #[arg(long)]
+        kmi: Option<String>,
+    },
+    /// Disable automatic SUSFS LKM loading
+    Disable,
+    /// Show whether automatic loading is enabled
+    Status,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum Initrc {
+    /// Regenerate preinit rc file and preinit dirs
+    Refresh,
+}
+
 pub fn run() -> Result<()> {
     android_logger::init_once(
         Config::default()
@@ -405,10 +578,17 @@ pub fn run() -> Result<()> {
             .with_tag("KernelSU Next"),
     );
 
+    ksucalls::setup_sigsys_handler();
+
     // the kernel executes su with argv[0] = "su" and replace it with us
     let arg0 = std::env::args().next().unwrap_or_default();
-    if arg0 == "su" || arg0 == "/system/bin/su" {
+    if arg0 == "su" || arg0.ends_with("/su") {
         return crate::su::root_shell();
+    }
+
+    if arg0.ends_with("resetprop") {
+        let all_args: Vec<String> = std::env::args().collect();
+        crate::resetprop::resetprop_main(&all_args)
     }
 
     let cli = Args::parse();
@@ -416,7 +596,7 @@ pub fn run() -> Result<()> {
     log::info!("command: {:?}", cli.command);
 
     let result = match cli.command {
-        Commands::PostFsData => init_event::on_post_data_fs(),
+        Commands::PostFsData => init_event::on_post_fs_data(),
         Commands::BootCompleted => {
             init_event::on_boot_completed();
             Ok(())
@@ -431,13 +611,30 @@ pub fn run() -> Result<()> {
                 Module::Enable { id } => module::enable_module(&id),
                 Module::Disable { id } => module::disable_module(&id),
                 Module::Action { id } => module::run_action(&id),
-                Module::Mount => module::mount_system(),
+                Module::Metamodule => module::is_metamodule_installed(),
                 Module::List => module::list_modules(),
-                Module::Config { command } => {
-                    // Get module ID from environment variable
-                    let module_id = std::env::var("KSU_MODULE").map_err(|_| {
-                        anyhow::anyhow!("This command must be run in the context of a module")
-                    })?;
+                Module::Preinit { command } => match command {
+                    PreinitCmd::Status => {
+                        crate::preinit::print_status();
+                        Ok(())
+                    }
+                    PreinitCmd::Reset => crate::preinit::reset_bootcount(),
+                },
+                Module::Risk { command } => match command {
+                    RiskCmd::Enable => risk::set_risk_detection_enabled(true),
+                    RiskCmd::Disable => risk::set_risk_detection_enabled(false),
+                    RiskCmd::Status => risk::risk_detection_status(),
+                },
+                Module::Config { internal, command } => {
+                    let module_id = match internal {
+                        Some(internal_name) => format!("internal.{internal_name}"),
+                        None => std::env::var("KSU_MODULE").map_err(|_| {
+                            anyhow::anyhow!(
+                                "This command must be run in the context of a module or passed --internal <name>"
+                            )
+                        })?,
+                    };
+                    crate::module::validate_module_id(&module_id)?;
 
                     match command {
                         ModuleConfigCmd::Get { key } => {
@@ -520,25 +717,38 @@ pub fn run() -> Result<()> {
                 }
             }
         }
-        Commands::Install { magiskboot } => utils::install(magiskboot),
-        Commands::Uninstall { magiskboot } => utils::uninstall(magiskboot),
+        Commands::Install { libadbroot } => utils::install(libadbroot),
+        Commands::Unload => crate::unload::unload(),
+        Commands::Uninstall { package_name } => utils::uninstall(&package_name),
         Commands::Sepolicy { command } => match command {
             Sepolicy::Patch { sepolicy } => crate::sepolicy::live_patch(&sepolicy),
             Sepolicy::Apply { file } => crate::sepolicy::apply_file(file),
             Sepolicy::Check { sepolicy } => crate::sepolicy::check_rule(&sepolicy),
         },
+        Commands::LateLoad {
+            package_name,
+            kmi,
+            allow_shell,
+        } => crate::late_load::run(&package_name, kmi, allow_shell),
         Commands::Services => {
+            if ksucalls::get_version() <= 0 {
+                info!("KernelSU Next not available, exiting services");
+                std::process::exit(0);
+            }
             init_event::on_services();
             Ok(())
         }
+        Commands::Sulogd => sulog::run_sulogd(),
         Commands::Profile { command } => match command {
-            Profile::GetSepolicy { package } => crate::profile::get_sepolicy(package),
+            Profile::Get { package, uid } => crate::profile::get_profile(&package, uid),
+            Profile::Set { file } => crate::profile::set_profile(file.as_deref()),
+            Profile::GetSepolicy { package } => crate::profile::get_sepolicy(&package),
             Profile::SetSepolicy { package, policy } => {
-                crate::profile::set_sepolicy(package, policy)
+                crate::profile::set_sepolicy(&package, policy)
             }
-            Profile::GetTemplate { id } => crate::profile::get_template(id),
-            Profile::SetTemplate { id, template } => crate::profile::set_template(id, template),
-            Profile::DeleteTemplate { id } => crate::profile::delete_template(id),
+            Profile::GetTemplate { id } => crate::profile::get_template(&id),
+            Profile::SetTemplate { id, template } => crate::profile::set_template(&id, template),
+            Profile::DeleteTemplate { id } => crate::profile::delete_template(&id),
             Profile::ListTemplates => crate::profile::list_templates(),
         },
 
@@ -573,12 +783,36 @@ pub fn run() -> Result<()> {
             }
             Debug::Su { global_mnt } => crate::su::grant_root(global_mnt),
             Debug::Test => assets::ensure_binaries(false),
+            Debug::ExtractBinary { name, path } => {
+                let data = assets::get_asset_data(&name)?;
+                utils::ensure_binary(&path, &data, false)
+            }
             Debug::Mark { command } => match command {
                 MarkCommand::Get { pid } => debug::mark_get(pid),
                 MarkCommand::Mark { pid } => debug::mark_set(pid),
                 MarkCommand::Unmark { pid } => debug::mark_unset(pid),
                 MarkCommand::Refresh => debug::mark_refresh(),
             },
+            Debug::Sulogd => sulog::ensure_sulogd_running(),
+            Debug::Info => {
+                let info = ksucalls::get_info();
+                println!("version: {}", info.version);
+                println!("flags: 0x{:x}", info.flags);
+                println!("uapi_version: {}", info.uapi_version);
+                println!("features: 0x{:x}", info.features);
+                println!("lkm: {}", ksucalls::is_lkm());
+                println!(
+                    "bundled: {}",
+                    (info.flags & ksu_uapi::KSU_GET_INFO_FLAG_BUNDLED) != 0
+                );
+                println!("late_load: {}", ksucalls::is_late_load());
+                println!("runtime_mode: {}", ksucalls::runtime_mode());
+                println!(
+                    "pr_build: {}",
+                    (info.flags & ksu_uapi::KSU_GET_INFO_FLAG_PR_BUILD) != 0
+                );
+                Ok(())
+            }
         },
 
         Commands::BootPatch(boot_patch) => crate::boot_patch::patch(boot_patch),
@@ -624,17 +858,49 @@ pub fn run() -> Result<()> {
             }
         },
         Commands::BootRestore(boot_restore) => crate::boot_patch::restore(boot_restore),
+        Commands::BootPatchV2(patch) => crate::lkm_image::patch_boot(&patch),
+        Commands::Resetprop { args } => {
+            let mut full_args = vec!["resetprop".to_string()];
+            full_args.extend(args);
+            crate::resetprop::resetprop_main(&full_args)
+        }
+        Commands::SoftReboot => crate::soft_reboot::soft_reboot(),
+
+        Commands::Insmod { module, params } => debug::insmod(&module, &params),
+
+        Commands::Susfs { command } => match command {
+            SusfsAction::Load { kmi } => crate::susfsd::load(kmi.as_deref()),
+            SusfsAction::Unload => crate::susfsd::unload(),
+            SusfsAction::Autoload { command } => match command {
+                SusfsAutoloadAction::Enable { kmi } => {
+                    susfsd::set_autoload(true, kmi.as_deref())
+                }
+                SusfsAutoloadAction::Disable => susfsd::set_autoload(false, None),
+                SusfsAutoloadAction::Status => {
+                    println!("{}", if susfsd::autoload_enabled()? { "enabled" } else { "disabled" });
+                    Ok(())
+                }
+            },
+            SusfsAction::Support => susfsd::show_features(true),
+            SusfsAction::Version => susfsd::show_version(),
+            SusfsAction::Variant => susfsd::show_variant(),
+            SusfsAction::Features => susfsd::show_features(false),
+        },
+
         Commands::Kernel { command } => match command {
             Kernel::NukeExt4Sysfs { mnt } => ksucalls::nuke_ext4_sysfs(&mnt),
             Kernel::Umount { command } => match command {
                 UmountOp::Add { mnt, flags } => ksucalls::umount_list_add(&mnt, flags),
                 UmountOp::Del { mnt } => ksucalls::umount_list_del(&mnt),
-                UmountOp::Wipe => ksucalls::umount_list_wipe().map_err(Into::into),
+                UmountOp::Wipe => ksucalls::umount_list_wipe(),
             },
             Kernel::NotifyModuleMounted => {
                 ksucalls::report_module_mounted();
                 Ok(())
             }
+        },
+        Commands::Initrc { command } => match command {
+            Initrc::Refresh => regenerate_preinit(),
         },
     };
 

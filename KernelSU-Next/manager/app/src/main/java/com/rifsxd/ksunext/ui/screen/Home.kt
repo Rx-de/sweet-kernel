@@ -1,5 +1,13 @@
 package com.rifsxd.ksunext.ui.screen
 
+import androidx.core.net.toUri
+import androidx.compose.foundation.Image
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -14,14 +22,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -37,8 +49,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -50,11 +60,14 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.dergoogler.mmrl.ui.component.LabelItem
 import com.dergoogler.mmrl.ui.component.LabelItemDefaults
 import com.dergoogler.mmrl.ui.component.text.TextRow
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
+import com.ramcosta.composedestinations.generated.NavGraphs
 import com.ramcosta.composedestinations.generated.destinations.InstallScreenDestination
 import com.ramcosta.composedestinations.generated.destinations.ModuleScreenDestination
 import com.ramcosta.composedestinations.generated.destinations.SettingScreenDestination
@@ -69,11 +82,15 @@ import com.rifsxd.ksunext.ui.webui.WebUIActivity
 import com.rifsxd.ksunext.ui.util.restartActivity
 import com.rifsxd.ksunext.ui.util.module.LatestVersionInfo
 import com.rifsxd.ksunext.ui.viewmodel.ModuleViewModel
+import com.rifsxd.ksunext.ui.LocalNavBarEnabled
+import com.rifsxd.ksunext.ui.LocalScrollState 
+import com.rifsxd.ksunext.ui.screen.BottomBarDestination
+import com.rifsxd.ksunext.ui.trackScroll 
+import com.rifsxd.ksunext.ui.rememberScrollConnection
+import java.util.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.util.*
-import androidx.core.net.toUri
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Destination<RootGraph>(start = true)
@@ -83,26 +100,52 @@ fun HomeScreen(navigator: DestinationsNavigator) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
 
     val isManager = Natives.isManager
-    val fullFeatured = isManager && !Natives.requireNewKernel() && rootAvailable()
+    val fullFeatured = Natives.isFullFeatured()
     val ksuVersion = if (isManager) Natives.version else null
     val ksuVersionTag = if (isManager) Natives.getVersionTag() else null
+    val kernelUAPIVersion = if (isManager) Natives.kernelUAPIVersion else null
+    val managerUAPIVersion = Natives.managerUAPIVersion
 
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     val developerOptionsEnabled = prefs.getBoolean("enable_developer_options", false)
+    
+    // Get scroll state for bottom bar tracking
+    val bottomBarScrollState = LocalScrollState.current
 
+    val scrollState = LocalScrollState.current
+    val navBarEnabled = LocalNavBarEnabled.current
+    val isNavBarHidden = (scrollState?.isScrollingDown?.value ?: false) || (navBarEnabled?.value == false)
+    val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (isNavBarHidden) 0.dp else 112.dp
+    
+    // Create scroll connection for bottom bar
+    val bottomBarScrollConnection = if (bottomBarScrollState != null) {
+        rememberScrollConnection(
+            isScrollingDown = bottomBarScrollState.isScrollingDown,
+            scrollOffset = bottomBarScrollState.scrollOffset,
+            previousScrollOffset = bottomBarScrollState.previousScrollOffset,
+            threshold = 30f
+        )
+    } else null
 
     Scaffold(
         topBar = {
             TopBar(
                 kernelVersion,
                 ksuVersion,
-                onSettingsClick = {
-                    navigator.navigate(SettingScreenDestination)
-                },
                 onInstallClick = {
                     navigator.navigate(InstallScreenDestination)
                 },
+                onSettingsClick = {
+                    navigator.navigate(SettingScreenDestination) {
+                        popUpTo(NavGraphs.root.startRoute) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                navBarEnabled = LocalNavBarEnabled.current?.value ?: true,
                 scrollBehavior = scrollBehavior
             )
         },
@@ -111,19 +154,38 @@ fun HomeScreen(navigator: DestinationsNavigator) {
         Column(
             modifier = Modifier
                 .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                // Chain scroll connections - bottom bar tracking first, then topbar behavior
+                .let { modifier ->
+                    if (bottomBarScrollConnection != null) {
+                        modifier
+                            .nestedScroll(bottomBarScrollConnection)
+                            .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    } else {
+                        modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+                    }
+                }
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+                .padding(top = 16.dp)
+                .padding(bottom = navBarPadding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             val lkmMode = ksuVersion?.let {
-                if (kernelVersion.isGKI()) Natives.isLkmMode else null
+                Natives.isLkmMode
             }
 
-            StatusCard(kernelVersion, ksuVersion, lkmMode, ksuVersionTag = ksuVersionTag) {
+            StatusCard(
+                kernelVersion,
+                ksuVersion,
+                kernelUAPIVersion,
+                lkmMode,
+                ksuVersionTagParam = ksuVersionTag
+            ) {
                 navigator.navigate(InstallScreenDestination)
             }
+
+            val homeDestination = BottomBarDestination.entries.firstOrNull()
+            val startRoute = homeDestination?.direction?.route
 
             if (fullFeatured) {
                 Row(
@@ -133,19 +195,72 @@ fun HomeScreen(navigator: DestinationsNavigator) {
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        SuperuserCard(onClick = { navigator.navigate(SuperUserScreenDestination) })
+                        SuperuserCard(
+                            onClick = {
+                                navigator.navigate(SuperUserScreenDestination) {
+                                    popUpTo(NavGraphs.root.startRoute) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
                     }
+
                     Box(modifier = Modifier.weight(1f)) {
-                        ModuleCard(onClick = { navigator.navigate(ModuleScreenDestination) })
+                        ModuleCard(
+                            onClick = {
+                                navigator.navigate(ModuleScreenDestination) {
+                                    popUpTo(NavGraphs.root.startRoute) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
                     }
                 }
             }
 
-            if (isManager && Natives.requireNewKernel()) {
+            val currentVersionCode = getManagerVersion(context).second
+            val requiresNewKernel = isManager && kernelUAPIVersion != null && managerUAPIVersion > kernelUAPIVersion
+            val requiresNewManager = isManager && kernelUAPIVersion != null && managerUAPIVersion < kernelUAPIVersion
+
+            // Jailbreak mode runs on locked bootloaders, so flashing a boot image would brick the device.
+            val canInstallKernelUpdate = lkmMode == true && !Natives.isLateLoadMode
+
+            if (requiresNewKernel) {
                 WarningCard(
-                    stringResource(id = R.string.require_kernel_version).format(
-                        ksuVersion, Natives.MINIMAL_SUPPORTED_KERNEL
+                    stringResource(
+                        id = if (canInstallKernelUpdate) R.string.require_kernel_version else R.string.require_kernel_version_gki,
+                        kernelUAPIVersion!!,
+                        managerUAPIVersion
+                    ),
+                    onClick = if (canInstallKernelUpdate) {
+                        { navigator.navigate(InstallScreenDestination) }
+                    } else null
+                )
+            }
+
+            if (requiresNewManager) {
+                WarningCard(
+                    stringResource(
+                        id = R.string.require_manager_version,
+                        managerUAPIVersion,
+                        kernelUAPIVersion!!
                     )
+                )
+            }
+
+            val showLkmUpdate = isManager && lkmMode == true && Natives.isLkmBundled && ksuVersion?.toLong() != currentVersionCode && !requiresNewKernel && !requiresNewManager
+
+            if (showLkmUpdate) {
+                WarningCard(
+                    message = stringResource(R.string.home_lkm_update_available),
+                    color = MaterialTheme.colorScheme.tertiary,
+                    onClick = { navigator.navigate(InstallScreenDestination) }
                 )
             }
 
@@ -167,6 +282,7 @@ fun HomeScreen(navigator: DestinationsNavigator) {
 
             InfoCard(autoExpand = developerOptionsEnabled)
             IssueReportCard()
+            ContributorsCard()
             Spacer(Modifier)
         }
     }
@@ -216,8 +332,10 @@ private fun ModuleCard(onClick: (() -> Unit)? = null) {
     val count = getModuleCount()
     val moduleViewModel: ModuleViewModel = viewModel()
 
-    val moduleUpdateCount = moduleViewModel.moduleList.count {
-        moduleViewModel.checkUpdate(it).first.isNotEmpty()
+    val moduleUpdateCount = remember(moduleViewModel.moduleList) {
+        moduleViewModel.moduleList.count { module ->
+            module.enabled && (moduleViewModel.checkUpdate(module).first.isNotEmpty())
+        }
     }
 
     // State machine: 0 = nothing, 1 = show "+ Update!", 2 = show "+ X"
@@ -286,22 +404,18 @@ private fun ModuleCard(onClick: (() -> Unit)? = null) {
                                 transitionSpec = {
                                     slideInHorizontally { -it } + fadeIn() togetherWith
                                             slideOutHorizontally { it } + fadeOut()
-                                },
-                                label = "UpdateAnimation"
+                                }
                             ) { target ->
                                 when (target) {
                                     1 -> Text(
-                                        text = "Update!",
+                                        text = stringResource(id = R.string.home_module_update_available),
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = ORANGE
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                     2 -> Text(
                                         text = buildAnnotatedString {
                                             append(moduleUpdateCount.toString())
-                                            withStyle(SpanStyle(color = ORANGE)) {
-                                                append("*")
-                                            }
+                                            append("*")
                                         },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold
@@ -320,9 +434,12 @@ private fun ModuleCard(onClick: (() -> Unit)? = null) {
 fun UpdateCard() {
     val context = LocalContext.current
     val latestVersionInfo = LatestVersionInfo()
-    val newVersion by produceState(initialValue = latestVersionInfo) {
+    
+    var preferSpoofed by remember { mutableStateOf(false) }
+    
+    val newVersion by produceState(initialValue = latestVersionInfo, key1 = preferSpoofed) {
         value = withContext(Dispatchers.IO) {
-            checkNewVersion()
+            checkNewVersion(preferSpoofed)
         }
     }
 
@@ -343,41 +460,175 @@ fun UpdateCard() {
     ) {
         val updateDialog = rememberConfirmDialog(onConfirm = { uriHandler.openUri(newVersionUrl) })
         ElevatedCard(
+            modifier = Modifier.clickable {
+                if (changelog.isEmpty()) {
+                    uriHandler.openUri(newVersionUrl)
+                } else {
+                    updateDialog.showConfirm(
+                        title = title,
+                        content = changelog,
+                        markdown = true,
+                        confirm = updateText
+                    )
+                }
+            },
             colors = CardDefaults.elevatedCardColors(
                 containerColor = MaterialTheme.colorScheme.primary
             )
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        if (changelog.isEmpty()) {
-                            uriHandler.openUri(newVersionUrl)
+                    .padding(24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Update,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(end = 20.dp)
+                    )
+                    Text(
+                        text = if (!newVersionTag.isNullOrEmpty()) {
+                            stringResource(id = R.string.new_version_available, newVersionTag, newVersionCode)
                         } else {
-                            updateDialog.showConfirm(
-                                title = title,
-                                content = changelog,
-                                markdown = true,
-                                confirm = updateText
+                            stringResource(id = R.string.new_version_available, "", newVersionCode)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+                
+                Spacer(modifier = Modifier.height(20.dp))
+                
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(id = R.string.select_build_type),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                    
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp)
                             )
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (!preferSpoofed) {
+                            FilledTonalButton(
+                                onClick = { preferSpoofed = false },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Verified,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(stringResource(id = R.string.main), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { preferSpoofed = false },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.69f),
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Verified,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(stringResource(id = R.string.main), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                        
+                        if (preferSpoofed) {
+                            FilledTonalButton(
+                                onClick = { preferSpoofed = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VisibilityOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(stringResource(id = R.string.spoofed), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { preferSpoofed = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.69f),
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VisibilityOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(stringResource(id = R.string.spoofed), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
-                    .padding(24.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Update,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 20.dp)
-                )
-                Text(
-                    text = if (!newVersionTag.isNullOrEmpty()) {
-                        stringResource(id = R.string.new_version_available, newVersionTag, newVersionCode)
-                    } else {
-                        stringResource(id = R.string.new_version_available, "", newVersionCode)
-                    },
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                }
             }
         }
     }
@@ -412,6 +663,7 @@ private fun TopBar(
     ksuVersion: Int?,
     onInstallClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    navBarEnabled: Boolean,
     scrollBehavior: TopAppBarScrollBehavior? = null
 ) {
     var isSpinning by remember { mutableStateOf(false) }
@@ -429,46 +681,12 @@ private fun TopBar(
 
     val moduleViewModel: ModuleViewModel = viewModel()
     
-    val kpatchNext = moduleViewModel.moduleList.find { it.id == "KPatch-Next" }
-    val toolkitModule = moduleViewModel.moduleList.find { it.id == "ksu_toolkit" }
-    val zygiskId = getZygiskImplementation("id")
-    val zygiskModule = moduleViewModel.moduleList.find { it.id == zygiskId }
-    
     val webUILauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { }
 
     val context = LocalContext.current
-
-    LaunchedEffect(Unit) {
-        isSpinning = true
-        rotationTarget += 360f * 6
-    }
-
-    val shortcutKey = remember(kpatchNext, toolkitModule, zygiskModule) {
-        listOfNotNull(
-            kpatchNext?.takeIf { it.hasWebUi }?.id,
-            toolkitModule?.takeIf { it.hasWebUi }?.id,
-            zygiskModule?.takeIf { it.hasWebUi }?.id
-        ).joinToString(",")
-    }
-
-    LaunchedEffect(shortcutKey) {
-        if (shortcutKey.isEmpty()) {
-            ShortcutManagerCompat.removeAllDynamicShortcuts(context)
-            return@LaunchedEffect
-        }
-
-        val moduleConfigs = listOfNotNull(
-            kpatchNext?.takeIf { it.hasWebUi }?.let { it to R.drawable.ic_kpatch_next },
-            toolkitModule?.takeIf { it.hasWebUi }?.let { it to R.drawable.ic_toolkit },
-            zygiskModule?.takeIf { it.hasWebUi }?.let { it to R.drawable.ic_zygisk }
-        )
-
-        handleDynamicShortcuts(context, moduleConfigs)
-    }
-
-        TopAppBar(
+    TopAppBar(
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -480,26 +698,11 @@ private fun TopBar(
                         isSpinning = true
                         rotationTarget += 360f * 6
                     }
-
-                    if (kpatchNext != null && kpatchNext.hasWebUi) {
-                        webUILauncher.launch(
-                            Intent(context, WebUIActivity::class.java)
-                                .setData("kernelsu://webui/${kpatchNext.id}".toUri())
-                                .putExtra("id", kpatchNext.id)
-                                .putExtra("name", kpatchNext.name)
-                        )
-                    }
                 }
             ) {
-                val contentColor =
-                    if (kpatchNext != null)
-                        MaterialTheme.colorScheme.primary
-                    else
-                        LocalContentColor.current
                 Icon(
                     painter = painterResource(R.drawable.ic_ksu_next),
                     contentDescription = null,
-                    tint = contentColor,
                     modifier = Modifier
                         .padding(end = 8.dp)
                         .graphicsLayer {
@@ -509,12 +712,20 @@ private fun TopBar(
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Black,
-                    color = contentColor
+                    fontWeight = FontWeight.Black
                 )
             }
         },
         actions = {
+            if (!navBarEnabled) {
+                IconButton(onClick = onSettingsClick) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = stringResource(id = R.string.settings)
+                    )
+                }
+            }
+
             if (ksuVersion != null) {
                 IconButton(onClick = onInstallClick) {
                     Icon(
@@ -538,6 +749,7 @@ private fun TopBar(
                         showDropdown = false
                     }) {
                         RebootDropdownItem(id = R.string.reboot)
+                        RebootDropdownItem(id = R.string.reboot_userspace, reason = "soft-reboot")
 
                         val pm =
                             LocalContext.current.getSystemService(Context.POWER_SERVICE) as PowerManager?
@@ -552,12 +764,6 @@ private fun TopBar(
                     }
                 }
             }
-            IconButton(onClick = onSettingsClick) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = stringResource(id = R.string.settings)
-                )
-            }
         },
         windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         scrollBehavior = scrollBehavior
@@ -567,19 +773,20 @@ private fun TopBar(
 
 @Composable
 private fun StatusCard(
-    kernelVersion: KernelVersion,
-    ksuVersion: Int?,
-    lkmMode: Boolean?,
+    kernelVersionParam: KernelVersion,
+    ksuVersionParam: Int?,
+    uapiVerParam: Int? = null,
+    lkmModeParam: Boolean?,
     moduleUpdateCount: Int = 0,
-    ksuVersionTag: String? = null,
+    ksuVersionTagParam: String? = null,
     onClickInstall: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var tapCount by remember { mutableStateOf(0) }
 
     ElevatedCard(
         colors = CardDefaults.elevatedCardColors(containerColor = run {
-            if (ksuVersion != null) MaterialTheme.colorScheme.primaryContainer
+            if (ksuVersionParam != null) MaterialTheme.colorScheme.primary
+            else if (kernelVersionParam.isGKI()) MaterialTheme.colorScheme.secondaryContainer
             else MaterialTheme.colorScheme.errorContainer
         })
     ) {
@@ -587,34 +794,21 @@ private fun StatusCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    tapCount++
-                    if (tapCount == 5) {
-                        Toast.makeText(context, "What are you doing? 🤔", Toast.LENGTH_SHORT).show()
-                    } else if (tapCount == 10) {
-                        Toast.makeText(context, "Never gonna give you up! 💜", Toast.LENGTH_SHORT).show()
-                        val url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        if (ksuVersion != null) {
-                            context.startActivity(intent)
-                        } else {
-                            onClickInstall()
-                        }
-                    } else if (ksuVersion == null) {
+                    if (ksuVersionParam == null) {
                         onClickInstall()
                     }
                 }
                 .padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
-                ksuVersion != null -> {
-                    val workingMode = if (lkmMode == true || lkmMode == false) {
-                        val mode = if (lkmMode == true) "LKM" else "BUILT-IN"
-                        "$mode (" + kernelVersion.getKernelType() + ")"
-                    } else kernelVersion.getKernelType()
+                ksuVersionParam != null -> {
+                    val workingMode = if (lkmModeParam == true || lkmModeParam == false) {
+                        val mode = if (lkmModeParam == true) "LKM" else "BUILT-IN"
+                        "$mode (" + kernelVersionParam.getKernelType() + ")"
+                    } else kernelVersionParam.getKernelType()
 
                     Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = stringResource(R.string.home_working)
+                        imageVector = Icons.Filled.Mood,
+                        contentDescription = null
                     )
                     Column(
                         modifier = Modifier.padding(start = 20.dp),
@@ -631,27 +825,38 @@ private fun StatusCard(
                                         icon = if (Natives.isSafeMode) {
                                             {
                                                 Icon(
-                                                    tint = labelStyle.contentColor,
                                                     imageVector = Icons.Filled.Security,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                                     contentDescription = null
                                                 )
                                             }
                                         } else {
-                                            null
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.VerifiedUser,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    contentDescription = null
+                                                )
+                                            }
                                         },
                                         text = {
                                             Text(
                                                 text = workingMode,
-                                                style = labelStyle.textStyle.copy(color = labelStyle.contentColor),
+                                                style = labelStyle.textStyle.copy(
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                )
                                             )
-                                        }
+                                        },
+                                        style = LabelItemDefaults.style.copy(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                                        )
                                     )
                                     if (isSuCompatDisabled()) {
                                         LabelItem(
                                             icon = {
                                                 Icon(
-                                                    tint = labelStyle.contentColor,
                                                     imageVector = Icons.Filled.Warning,
+                                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                                     contentDescription = null
                                                 )
                                             },
@@ -659,10 +864,35 @@ private fun StatusCard(
                                                 Text(
                                                     text = stringResource(R.string.sucompat_disabled),
                                                     style = labelStyle.textStyle.copy(
-                                                        color = labelStyle.contentColor,
+                                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                                                     )
                                                 )
-                                            }
+                                            },
+                                            style = LabelItemDefaults.style.copy(
+                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                                            )
+                                        )
+                                    }
+                                    if (Natives.isLateLoadMode) {
+                                        LabelItem(
+                                            icon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Warning,
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = stringResource(R.string.jailbreak_mode),
+                                                    style = labelStyle.textStyle.copy(
+                                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    )
+                                                )
+                                            },
+                                            style = LabelItemDefaults.style.copy(
+                                                containerColor = MaterialTheme.colorScheme.errorContainer
+                                            )
                                         )
                                     }
                                 }
@@ -675,20 +905,39 @@ private fun StatusCard(
                             )
                         }
 
-                        val versionText = if (!ksuVersionTag.isNullOrEmpty()) {
-                            stringResource(id = R.string.home_working_version, ksuVersionTag, ksuVersion ?: 0)
-                        } else {
-                            stringResource(id = R.string.home_working_version, "v0.0.0", ksuVersion ?: 0)
-                        }
-                        Text(
-                            text = versionText,
-                            style = MaterialTheme.typography.bodySmall
+                        val ksuVer = ksuVersionParam ?: 0
+                        val uapiVer = uapiVerParam ?: 0
+                        val tag = if (!ksuVersionTagParam.isNullOrEmpty()) ksuVersionTagParam else "v0.0.0"
+                        val versionText = stringResource(
+                            R.string.home_working_version,
+                            tag,
+                            "$ksuVer-$uapiVer"
                         )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = versionText,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (lkmModeParam == true && !Natives.isLkmBundled) {
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_lkm_custom),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                kernelVersion.isGKI() -> {
-                    Icon(Icons.Filled.NewReleases, stringResource(R.string.home_not_installed))
+                kernelVersionParam.isGKI() -> {
+                    Icon(Icons.Filled.AutoFixHigh, null)
                     Column(Modifier.padding(start = 20.dp)) {
                         Text(
                             text = stringResource(R.string.home_not_installed),
@@ -703,7 +952,7 @@ private fun StatusCard(
                 }
 
                 else -> {
-                    Icon(Icons.Filled.Cancel, stringResource(R.string.home_failure))
+                    Icon(Icons.Filled.MoodBad, null)
                     Column(Modifier.padding(start = 20.dp)) {
                         Text(
                             text = stringResource(R.string.home_failure),
@@ -749,24 +998,96 @@ fun WarningCard(
     }
 }
 
+private data class HomeInfoSnapshot(
+    val managerVersion: Pair<String, Long> = "" to 0L,
+    val managerUAPIVersion: Int = 0,
+    val managerAppId: Int = 0,
+    val hookMode: String? = null,
+    val metaModule: String? = null,
+    val metaInfo: ModuleViewModel.ModuleInfo? = null,
+    val suSFS: String? = null,
+    val suSFSVersion: String? = null,
+    val suSFSVariant: String? = null,
+    val zygiskEnabled: Boolean = false,
+    val zygiskInfo: ModuleViewModel.ModuleInfo? = null,
+    val unameRelease: String = "",
+    val unameMachine: String = "",
+    val seccompStatus: String = "Unavailable",
+    val selinuxStatusRes: Int = R.string.selinux_status_unknown,
+)
+
+private fun buildHomeInfoSnapshot(
+    context: Context,
+    ksuVersion: Int?,
+    moduleList: List<ModuleViewModel.ModuleInfo>,
+): HomeInfoSnapshot {
+    val managerVersion = getManagerVersion(context)
+    val managerUAPIVersion = Natives.managerUAPIVersion
+    val managerAppId = Natives.getManagerAppid()
+    val hookMode = if (ksuVersion == null) null else {
+        Natives.getHookMode().takeUnless { it.isNullOrBlank() } ?: "Unavailable"
+    }
+    val metaModule = if (ksuVersion == null) null else getMetaModule()
+    val metaInfo = if (metaModule == null) null else moduleList.firstOrNull { it.isMetaModule }
+    val suSFS = if (ksuVersion == null) null else getSuSFS()
+    val suSFSVersion = if (suSFS == "Supported" && ksuVersion != null) getSuSFSVersion() else null
+    val suSFSVariant = if (suSFS == "Supported" && ksuVersion != null) getSuSFSVariant() else null
+    val zygiskEnabled = if (ksuVersion == null) false else Natives.isZygiskEnabled()
+    val zygiskInfo = if (!zygiskEnabled) null else moduleList.firstOrNull { it.isZygisk && it.enabled }
+    val uname = kotlin.runCatching { Os.uname() }.getOrNull()
+    val statusInt = kotlin.runCatching { Os.prctl(21, 0, 0, 0, 0) }.getOrDefault(-1)
+    val seccompStatus = when (statusInt) {
+        -1 -> "Unavailable"
+        0 -> "Disabled"
+        1 -> "Strict"
+        2 -> "Filter"
+        else -> "Unknown"
+    }
+
+    return HomeInfoSnapshot(
+        managerVersion = managerVersion,
+        managerUAPIVersion = managerUAPIVersion,
+        managerAppId = managerAppId,
+        hookMode = hookMode,
+        metaModule = metaModule,
+        metaInfo = metaInfo,
+        suSFS = suSFS,
+        suSFSVersion = suSFSVersion,
+        suSFSVariant = suSFSVariant,
+        zygiskEnabled = zygiskEnabled,
+        zygiskInfo = zygiskInfo,
+        unameRelease = uname?.release.orEmpty(),
+        unameMachine = uname?.machine.orEmpty(),
+        seccompStatus = seccompStatus,
+        selinuxStatusRes = getSELinuxStatus(),
+    )
+}
+
 @Composable
 private fun InfoCard(autoExpand: Boolean = false) {
     val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
 
-    val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-
-    val isManager = Natives.isManager
-    val ksuVersion = if (isManager) Natives.version else null
+    val isManager = remember { Natives.isManager }
+    val ksuVersion = remember(isManager) { if (isManager) Natives.version else null }
 
     var expanded by rememberSaveable { mutableStateOf(false) }
-
-    val developerOptionsEnabled = prefs.getBoolean("enable_developer_options", false)
+    val developerOptionsEnabled = remember(prefs) { prefs.getBoolean("enable_developer_options", false) }
 
     LaunchedEffect(autoExpand) {
         if (autoExpand) {
             expanded = true
         }
-    }   
+    }
+
+    val moduleViewModel: ModuleViewModel = viewModel()
+    var homeInfo by remember { mutableStateOf(HomeInfoSnapshot()) }
+
+    LaunchedEffect(ksuVersion, moduleViewModel.moduleList) {
+        homeInfo = withContext(Dispatchers.IO) {
+            buildHomeInfoSnapshot(context, ksuVersion, moduleViewModel.moduleList)
+        }
+    }
 
     Card {
         Column(
@@ -807,95 +1128,69 @@ private fun InfoCard(autoExpand: Boolean = false) {
             }
 
             Column {
-                val managerVersion = getManagerVersion(context)
                 InfoCardItem(
                     label = stringResource(R.string.home_manager_version),
-                    content = if (
-                        developerOptionsEnabled
-                    ) {
-                        "${managerVersion.first} (${managerVersion.second}) | UID: ${Natives.getManagerAppid()}"
+                    content = if (developerOptionsEnabled) {
+                        "${homeInfo.managerVersion.first} (${homeInfo.managerVersion.second}-${homeInfo.managerUAPIVersion}) | UID: ${homeInfo.managerAppId}"
                     } else {
-                        "${managerVersion.first} (${managerVersion.second})"
+                        "${homeInfo.managerVersion.first} (${homeInfo.managerVersion.second}-${homeInfo.managerUAPIVersion})"
                     },
                     icon = Icons.Filled.AutoAwesomeMotion,
                 )
 
                 if (ksuVersion != null) {
-
-                    val hookMode =
-                        Natives.getHookMode()
-                            .takeUnless { it.isNullOrBlank() }
-                            ?: stringResource(R.string.unavailable)
-
                     Spacer(Modifier.height(16.dp))
-
                     InfoCardItem(
-                        label   = stringResource(R.string.hook_mode),
-                        content = hookMode,
-                        icon    = Icons.Filled.Phishing,
+                        label = stringResource(R.string.hook_mode),
+                        content = homeInfo.hookMode ?: stringResource(R.string.unavailable),
+                        icon = Icons.Filled.Phishing,
                     )
                 }
 
                 if (ksuVersion != null) {
+                    val metaInfo = homeInfo.metaInfo
+                    val metaDetail = if (metaInfo != null) " | ${metaInfo.name} | ${metaInfo.version}" else ""
                     Spacer(Modifier.height(16.dp))
-                    
-                    val moduleViewModel: ModuleViewModel = viewModel()
-                    val meta = moduleViewModel.moduleList.firstOrNull {
-                        it.isMetaModule && it.enabled && !it.remove
-                    }
-
-                    val mountSystem = currentMountSystem()
-                        .ifBlank { stringResource(R.string.unavailable) }
-
-                    val content = listOfNotNull(
-                        mountSystem,
-                        meta?.name?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.home_not_installed),
-                        meta?.version?.takeIf { it.isNotBlank() }
-                    ).joinToString(" | ")
-
                     InfoCardItem(
-                        label = stringResource(R.string.home_mount_system),
-                        content = content,
+                        label = stringResource(R.string.home_metamodule_status),
+                        content = when {
+                            homeInfo.metaModule == "Installed" && metaInfo != null && !metaInfo.enabled ->
+                                stringResource(R.string.disabled) + metaDetail
+                            homeInfo.metaModule == "Installed" ->
+                                stringResource(R.string.installed) + metaDetail
+                            else ->
+                                stringResource(R.string.home_not_installed)
+                        },
                         icon = Icons.Filled.SettingsSuggest
                     )
 
-                    if (Natives.isZygiskEnabled()) {
+                    if (homeInfo.suSFS == "Supported") {
                         Spacer(Modifier.height(16.dp))
                         InfoCardItem(
+                            label = stringResource(R.string.home_susfs_version),
+                            content = "${stringResource(R.string.supported)} | ${homeInfo.suSFSVersion ?: stringResource(R.string.unavailable)} (${homeInfo.suSFSVariant ?: stringResource(R.string.unavailable)})",
+                            icon = painterResource(R.drawable.ic_sus),
+                        )
+                    }
+
+                    if (homeInfo.zygiskEnabled) {
+                        Spacer(Modifier.height(16.dp))
+                        val zygiskInfo = homeInfo.zygiskInfo
+                        val zygiskDetail = if (zygiskInfo != null) " | ${zygiskInfo.name} | ${zygiskInfo.version}" else ""
+                        InfoCardItem(
                             label = stringResource(R.string.zygisk_status),
-                            content = "${stringResource(R.string.enabled)} | ${getZygiskImplementation("name")} | ${getZygiskImplementation("version")}",
+                            content = stringResource(R.string.enabled) + zygiskDetail,
                             icon = Icons.Filled.Vaccines
                         )
                     }
                 }
 
-                if (!expanded) {
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        IconButton(
-                            onClick = { expanded = true },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Show more"
-                            )
-                        }
-                    }
-                }
-
                 AnimatedVisibility(visible = expanded) {
-                    val uname = Os.uname()
                     Column {
                         Spacer(Modifier.height(16.dp))
                         InfoCardItem(
                             label = stringResource(R.string.home_kernel),
-                            content = "${uname.release} (${uname.machine})",
+                            content = "${homeInfo.unameRelease} (${homeInfo.unameMachine})",
                             icon = painterResource(R.drawable.ic_linux),
                         )
 
@@ -916,8 +1211,39 @@ private fun InfoCard(autoExpand: Boolean = false) {
                         Spacer(Modifier.height(16.dp))
                         InfoCardItem(
                             label = stringResource(R.string.home_selinux_status),
-                            content = getSELinuxStatus(),
+                            content = stringResource(homeInfo.selinuxStatusRes),
                             icon = Icons.Filled.Security,
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+                        InfoCardItem(
+                            label = stringResource(R.string.home_seccomp_status),
+                            content = homeInfo.seccompStatus,
+                            icon = Icons.Filled.LocalPolice
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    val rotationAngle by animateFloatAsState(
+                        targetValue = if (expanded) 180f else 0f,
+                        animationSpec = tween(durationMillis = 300)
+                    )
+
+                    IconButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = if (expanded) null else null,
+                            modifier = Modifier.graphicsLayer {
+                                rotationZ = rotationAngle
+                            }
                         )
                     }
                 }
@@ -926,29 +1252,72 @@ private fun InfoCard(autoExpand: Boolean = false) {
     }
 }
 
+data class Contributor(
+    val login: String,
+    val name: String? = null,
+    val githubUrl: String,
+    val role: String,
+    val donationUrl: String
+)
+
 @Composable
-fun NextCard() {
+fun ContributorsCard() {
     val uriHandler = LocalUriHandler.current
-    val url = stringResource(R.string.home_next_kernelsu_repo)
 
-    ElevatedCard {
+    val contributors = listOf(
+        Contributor(
+            login = "rifsxd",
+            name = "Rifat Azad",
+            githubUrl = "https://github.com/rifsxd",
+            role = stringResource(R.string.contributor_lead_developer),
+            donationUrl = "https://github.com/KernelSU-Next/KernelSU-Next/tree/dev?tab=readme-ov-file#-donations"
+        ),
+        Contributor(
+            login = "tiann",
+            name = "Weishu",
+            githubUrl = "https://github.com/tiann",
+            role = stringResource(R.string.contributor_kernel_author),
+            donationUrl = "https://www.patreon.com/weishu"
+        ),
+        Contributor(
+            login = "fatalcoder524",
+            githubUrl = "https://github.com/fatalcoder524",
+            role = stringResource(R.string.contributor_frontend_maintainer),
+            donationUrl = "https://github.com/sponsors/fatalcoder524"
+        ),
+        Contributor(
+            login = "pershoot",
+            githubUrl = "https://github.com/pershoot",
+            role = stringResource(R.string.contributor_backend_maintainer),
+            donationUrl = "https://github.com/sponsors/pershoot"
+        ),
+        Contributor(
+            login = "maxsteeel",
+            name = "Max",
+            githubUrl = "https://github.com/maxsteeel",
+            role = stringResource(R.string.contributor_legacy_maintainer),
+            donationUrl = "https://github.com/sponsors/maxsteeel"
+        )
+    )
 
-        Row(
+    Card {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
-                    uriHandler.openUri(url)
-                }
-                .padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text(
-                    text = stringResource(R.string.home_next_kernelsu),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.home_next_kernelsu_body),
-                    style = MaterialTheme.typography.bodyMedium
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.contributors),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            contributors.forEach { contributor ->
+                ContributorRow(
+                    contributor = contributor,
+                    onProfileClick = { uriHandler.openUri(contributor.githubUrl) },
+                    onDonateClick = { uriHandler.openUri(contributor.donationUrl) }
                 )
             }
         }
@@ -956,48 +1325,104 @@ fun NextCard() {
 }
 
 @Composable
-fun EXperimentalCard() {
-    /*val uriHandler = LocalUriHandler.current
-    val url = stringResource(R.string.home_experimental_kernelsu_repo)
-    */
+private fun ContributorRow(
+    contributor: Contributor,
+    onProfileClick: () -> Unit,
+    onDonateClick: () -> Unit
+) {
+    var imageLoadFailed by remember { mutableStateOf(false) }
 
-    ElevatedCard {
-
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Avatar + name/role
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                /*.clickable {
-                    uriHandler.openUri(url)
-                }
-                */
-                .padding(24.dp), verticalAlignment = Alignment.CenterVertically
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { onProfileClick() }
+                .padding(vertical = 4.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Avatar
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!imageLoadFailed) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data("https://avatars.githubusercontent.com/${contributor.login}?s=80")
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = contributor.login,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        onError = { imageLoadFailed = true }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Person,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
+            // Name + role
             Column {
                 Text(
-                    text = stringResource(R.string.home_experimental_kernelsu),
-                    style = MaterialTheme.typography.titleSmall
+                    text = contributor.name?.takeIf { it.isNotBlank() }
+                        ?.let { "${contributor.login} ($it)" }
+                        ?: contributor.login,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
-                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.home_experimental_kernelsu_body),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.home_experimental_kernelsu_body_point_1),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.home_experimental_kernelsu_body_point_2),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.home_experimental_kernelsu_body_point_3),
-                    style = MaterialTheme.typography.bodyMedium
+                    text = contributor.role,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        OutlinedButton(
+            onClick = onDonateClick,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(30.dp),
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = stringResource(R.string.support),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -1084,10 +1509,10 @@ fun getManagerVersion(context: Context): Pair<String, Long> {
 @Composable
 private fun StatusCardPreview() {
     Column {
-        StatusCard(KernelVersion(5, 10, 101), 1, null)
-        StatusCard(KernelVersion(5, 10, 101), 20000, true)
-        StatusCard(KernelVersion(5, 10, 101), null, true)
-        StatusCard(KernelVersion(4, 10, 101), null, false)
+        StatusCard(KernelVersion(5, 10, 101), 1, 1, null)
+        StatusCard(KernelVersion(5, 10, 101), 20000, 1, true)
+        StatusCard(KernelVersion(5, 10, 101), null, null, true)
+        StatusCard(KernelVersion(4, 10, 101), null, null, false)
     }
 }
 
@@ -1097,7 +1522,7 @@ private fun WarningCardPreview() {
     Column {
         WarningCard(message = "Warning message")
         WarningCard(
-            message = "Warning message ",
+            message = "Warning message",
             MaterialTheme.colorScheme.outlineVariant,
             onClick = {})
     }

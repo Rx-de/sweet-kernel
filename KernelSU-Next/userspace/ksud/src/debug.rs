@@ -1,5 +1,7 @@
 use anyhow::{Context, Ok, Result, bail, ensure};
 use std::{
+    ffi::CString,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -15,25 +17,25 @@ fn read_u32(path: &PathBuf) -> Result<u32> {
     Ok(content)
 }
 
-fn set_kernel_param(uid: u32) -> Result<()> {
+fn set_kernel_param(appid: u32) -> Result<()> {
     let kernel_param_path = Path::new(KERNEL_PARAM_PATH).join("parameters");
 
-    let ksu_debug_manager_uid = kernel_param_path.join("ksu_debug_manager_uid");
-    let before_uid = read_u32(&ksu_debug_manager_uid)?;
-    std::fs::write(&ksu_debug_manager_uid, uid.to_string())?;
-    let after_uid = read_u32(&ksu_debug_manager_uid)?;
+    let ksu_debug_manager_appid = kernel_param_path.join("ksu_debug_manager_appid");
+    let before_appid = read_u32(&ksu_debug_manager_appid)?;
+    std::fs::write(&ksu_debug_manager_appid, appid.to_string())?;
+    let after_appid = read_u32(&ksu_debug_manager_appid)?;
 
-    println!("set manager uid: {before_uid} -> {after_uid}");
+    println!("set manager appid: {before_appid} -> {after_appid}");
 
     Ok(())
 }
 
-fn get_pkg_uid(pkg: &str) -> Result<u32> {
+fn get_pkg_appid(pkg: &str) -> Result<u32> {
     // stat /data/data/<pkg>
     let uid = rustix::fs::stat(format!("/data/data/{pkg}"))
         .with_context(|| format!("stat /data/data/{pkg}"))?
-        .st_uid;
-    Ok(uid)
+        .st_uid as u32;
+    Ok(uid % 100_000)
 }
 
 pub fn set_manager(pkg: &str) -> Result<()> {
@@ -42,10 +44,40 @@ pub fn set_manager(pkg: &str) -> Result<()> {
         "CONFIG_KSU_DEBUG is not enabled"
     );
 
-    let uid = get_pkg_uid(pkg)?;
-    set_kernel_param(uid)?;
+    let appid = get_pkg_appid(pkg)?;
+    set_kernel_param(appid)?;
     // force-stop it
     let _ = Command::new("am").args(["force-stop", pkg]).status();
+    Ok(())
+}
+
+pub fn insmod(module: &Path, params: &[String]) -> Result<()> {
+    // KSU_IOCTL_LOOKUP_SYMBOLS was introduced in UAPI v6. Prefer resolving the
+    // module's undefined (non-exported) symbols through it; older kernels, or a
+    // failed lookup, fall back to /proc/kallsyms.
+    const LOOKUP_SYMBOL_UAPI_VERSION: u32 = 6;
+
+    let module = module
+        .canonicalize()
+        .with_context(|| format!("resolve module path failed: {}", module.display()))?;
+    let cparams = CString::new(params.join(" "))?;
+    let module_data =
+        fs::read(&module).with_context(|| format!("read module failed: {}", module.display()))?;
+
+    if ksucalls::get_info().uapi_version >= LOOKUP_SYMBOL_UAPI_VERSION {
+        ksuinit::load_module_with_resolver(&module_data, &cparams, |names| {
+            ksucalls::lookup_symbols(names).or_else(|e| {
+                log::warn!("kernel symbol lookup failed: {e:#}, using /proc/kallsyms");
+                ksuinit::resolve_kallsyms(names)
+            })
+        })
+    } else {
+        log::info!("kernel symbol lookup unsupported, using /proc/kallsyms");
+        ksuinit::load_module(&module_data, &cparams)
+    }
+    .with_context(|| format!("load module failed: {}", module.display()))?;
+
+    println!("Loaded kernel module: {}", module.display());
     Ok(())
 }
 

@@ -8,16 +8,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Web
+import androidx.compose.material.icons.filled.Coronavirus
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.rifsxd.ksunext.ui.LocalNavBarEnabled
+import com.rifsxd.ksunext.ui.LocalScrollState
+import com.rifsxd.ksunext.ui.rememberScrollConnection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.edit
+import androidx.lifecycle.compose.dropUnlessResumed
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
 import com.ramcosta.composedestinations.navigation.DestinationsNavigator
@@ -26,7 +33,7 @@ import com.rifsxd.ksunext.Natives
 import com.rifsxd.ksunext.R
 import com.rifsxd.ksunext.ksuApp
 import com.rifsxd.ksunext.ui.component.SwitchItem
-import com.rifsxd.ksunext.ui.util.LocalSnackbarHost
+import com.rifsxd.ksunext.ui.util.*
 
 /**
  * @author rifsxd
@@ -37,26 +44,49 @@ import com.rifsxd.ksunext.ui.util.LocalSnackbarHost
 @Composable
 fun DeveloperScreen(navigator: DestinationsNavigator) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
+    // Bottom bar scroll tracking
+    val bottomBarScrollState = LocalScrollState.current
+    val bottomBarScrollConnection = if (bottomBarScrollState != null) {
+        rememberScrollConnection(
+            isScrollingDown = bottomBarScrollState.isScrollingDown,
+            scrollOffset = bottomBarScrollState.scrollOffset,
+            previousScrollOffset = bottomBarScrollState.previousScrollOffset,
+            threshold = 30f
+        )
+    } else null
     val snackBarHost = LocalSnackbarHost.current
 
     val isManager = Natives.isManager
     val ksuVersion = if (isManager) Natives.version else null
 
+    val scrollState = LocalScrollState.current
+    val navBarEnabled = LocalNavBarEnabled.current
+    val isNavBarHidden = (scrollState?.isScrollingDown?.value ?: false) || (navBarEnabled?.value == false)
+    val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (isNavBarHidden) 0.dp else 112.dp
+
     Scaffold(
         topBar = {
             TopBar(
-                onBack = { navigator.popBackStack() },
+                onBack = dropUnlessResumed { navigator.popBackStack() },
                 scrollBehavior = scrollBehavior
             )
         },
-        snackbarHost = { SnackbarHost(snackBarHost) },
+        snackbarHost = { SnackbarHost(snackBarHost, modifier = Modifier.padding(bottom = navBarPadding)) },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     ) { paddingValues ->
 
         Column(
             modifier = Modifier
                 .padding(paddingValues)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .let { modifier ->
+                    if (bottomBarScrollConnection != null) {
+                        modifier
+                            .nestedScroll(bottomBarScrollConnection)
+                            .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    } else {
+                        modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+                    }
+                }
                 .verticalScroll(rememberScrollState())
         ) {
             val context = LocalContext.current
@@ -98,6 +128,37 @@ fun DeveloperScreen(navigator: DestinationsNavigator) {
                     enableWebDebugging = it
                 }
             }
+
+            var softRebootAfterModuleFlash by rememberSaveable {
+                mutableStateOf(prefs.getBoolean("soft_reboot_after_module_flash", false))
+            }
+            if (ksuVersion != null) {
+                SwitchItem(
+                    icon = Icons.Filled.Refresh,
+                    title = stringResource(R.string.soft_reboot_after_module_flash),
+                    summary = stringResource(R.string.soft_reboot_after_module_flash_summary),
+                    checked = softRebootAfterModuleFlash
+                ) { checked ->
+                    prefs.edit { putBoolean("soft_reboot_after_module_flash", checked) }
+                    softRebootAfterModuleFlash = checked
+                }
+            }
+
+            var isRiskEnabled by rememberSaveable {
+                mutableStateOf(getRiskStatus() == true)
+            }
+
+            SwitchItem(
+                icon = Icons.Filled.Coronavirus,
+                title = stringResource(R.string.enable_risk),
+                summary = stringResource(R.string.enable_risk_summary),
+                checked = isRiskEnabled
+            ) { checked ->
+                if (setRisk(checked)) {
+                    isRiskEnabled = getRiskStatus() == true
+                }
+            }
+
         }
     }
 }

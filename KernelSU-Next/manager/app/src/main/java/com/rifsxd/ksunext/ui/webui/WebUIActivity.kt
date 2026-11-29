@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -24,6 +25,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewAssetLoader
+import com.rifsxd.ksunext.R
 import com.rifsxd.ksunext.ui.util.createRootShell
 import com.rifsxd.ksunext.ui.viewmodel.SuperUserViewModel
 import kotlinx.coroutines.CancellableContinuation
@@ -37,9 +39,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@SuppressLint("SetJavaScriptEnabled")
-class WebUIActivity : ComponentActivity() {
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
 
+@SuppressLint("SetJavaScriptEnabled")
+class WebUIActivity : FragmentActivity() {
+
+    private lateinit var webviewInterface: WebViewInterface
     private val rootShell by lazy { createRootShell(true) }
     private var webView: WebView? = null
     private lateinit var container: FrameLayout
@@ -52,11 +59,17 @@ class WebUIActivity : ComponentActivity() {
     private lateinit var saveFileLauncher: ActivityResultLauncher<Intent>
     private var pendingDownloadData: ByteArray? = null
     private var pendingDownloadSuggestedFilename: String? = null
+    private var moduleName: String = ""
 
     private val superUserViewModel: SuperUserViewModel by viewModels()
 
     private var insetsContinuation: CancellableContinuation<Unit>? = null
     private var isInsetsEnabled = false
+
+
+    private var appLockState = false
+    private var isPromptShowing = false
+    private lateinit var lockOverlay: android.view.View
 
     fun erudaConsole(context: android.content.Context): String {
         return context.assets.open("eruda.min.js").bufferedReader().use { it.readText() }
@@ -123,6 +136,7 @@ class WebUIActivity : ComponentActivity() {
             finishAndRemoveTask()
             return
         }
+        moduleName = name
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             @Suppress("DEPRECATION")
@@ -138,6 +152,17 @@ class WebUIActivity : ComponentActivity() {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         val developerOptionsEnabled = prefs.getBoolean("enable_developer_options", false)
         val enableWebDebugging = prefs.getBoolean("enable_web_debugging", false)
+
+        if (savedInstanceState != null) {
+            appLockState = savedInstanceState.getBoolean("appLockState", false)
+            moduleName = savedInstanceState.getString("moduleName", "")
+        } else {
+            val isInternal = intent?.getBooleanExtra("is_internal_transition", false) ?: false
+            if (isInternal) {
+                com.rifsxd.ksunext.ui.util.AppLockManager.unlock()
+            }
+            appLockState = if (isInternal) false else prefs.getBoolean("enable_biometric_lock", false)
+        }
 
         WebView.setWebContentsDebuggingEnabled(developerOptionsEnabled && enableWebDebugging)
 
@@ -273,6 +298,9 @@ class WebUIActivity : ComponentActivity() {
                                 return WebResourceResponse(
                                     "image/png",
                                     null,
+                                    200,
+                                    "OK",
+                                    mapOf("Access-Control-Allow-Origin" to "*"),
                                     ByteArrayInputStream(out.toByteArray())
                                 )
                             }
@@ -281,6 +309,10 @@ class WebUIActivity : ComponentActivity() {
 
                     // Fallback to asset loader
                     return assetLoader.shouldInterceptRequest(request.url)
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    return false
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -294,7 +326,34 @@ class WebUIActivity : ComponentActivity() {
             loadUrl("https://mui.kernelsu.org/index.html")
         }
 
+        setupWebUIBackHandler()
+        
         container.addView(webView)
+
+        val prefsInit = getSharedPreferences("settings", MODE_PRIVATE)
+        val requireBiometric = prefsInit.getBoolean("enable_biometric_lock", false)
+
+        if (requireBiometric || appLockState) {
+            val amoledMode = prefsInit.getBoolean("enable_amoled", false)
+            val isDarkTheme = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+            lockOverlay = android.view.View(this).apply {
+                setBackgroundColor(
+                    if (amoledMode && isDarkTheme) {
+                        android.graphics.Color.BLACK
+                    } else {
+                        val typedValue = android.util.TypedValue()
+                        theme.resolveAttribute(android.R.attr.colorBackground, typedValue, true)
+                        typedValue.data
+                    }
+                )
+                visibility = if (appLockState) android.view.View.VISIBLE else android.view.View.GONE
+                isClickable = true
+                isFocusable = true
+            }
+            container.addView(lockOverlay)
+        }
+
         setContentView(container)
 
         // coroutine-safe inset wait
@@ -310,6 +369,21 @@ class WebUIActivity : ComponentActivity() {
                 }
             }
         }
+    }
+    private fun setupWebUIBackHandler() {
+        val backCallback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val currentWebView = webView
+                if (currentWebView != null && currentWebView.canGoBack()) {
+                    currentWebView.goBack()
+                } else {
+                    isEnabled = false
+                    finish()
+                }
+            }
+        }
+
+        onBackPressedDispatcher.addCallback(this, backCallback)
     }
 
     private fun extractMimeTypeAndBase64Data(dataUrl: String): Pair<String, String>? {
@@ -332,7 +406,7 @@ class WebUIActivity : ComponentActivity() {
         mimeTypeFromListener: String
     ) {
         val extracted = extractMimeTypeAndBase64Data(dataUrl) ?: run {
-            Toast.makeText(this, "Invalid data URL", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.webui_invalid_data_url), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -369,7 +443,7 @@ class WebUIActivity : ComponentActivity() {
         } catch (e: Exception) {
             Toast.makeText(
                 this,
-                "Error preparing file: ${e.message}",
+                getString(R.string.webui_file_prepare_failed, e.message.orEmpty()),
                 Toast.LENGTH_LONG
             ).show()
             pendingDownloadData = null
@@ -386,6 +460,73 @@ class WebUIActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (appLockState) {
+            val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+            val timeout = prefs.getLong("app_lock_timeout", 60000L)
+
+            if (!com.rifsxd.ksunext.ui.util.AppLockManager.shouldPrompt(timeout)) {
+                appLockState = false
+                if (::lockOverlay.isInitialized) lockOverlay.visibility = android.view.View.GONE
+                return
+            }
+
+            if (!isPromptShowing) {
+                isPromptShowing = true
+                lockOverlay.visibility = android.view.View.VISIBLE
+
+                val promptTitle = if (moduleName.isNotBlank()) {
+                    getString(com.rifsxd.ksunext.R.string.biometric_prompt_subtitle_module, moduleName)
+                } else {
+                    getString(com.rifsxd.ksunext.R.string.biometric_prompt_subtitle)
+                }
+
+                val promptSubtitle: String? = null
+
+                com.rifsxd.ksunext.ui.util.BiometricAuthenticator(this)
+                    .authenticate(
+                        title = promptTitle,
+                        subtitle = promptSubtitle,
+                        onSuccess = {
+                            isPromptShowing = false
+                            appLockState = false
+                            if (::lockOverlay.isInitialized) lockOverlay.visibility = android.view.View.GONE
+                            com.rifsxd.ksunext.ui.util.AppLockManager.unlock()
+                        },
+                        onError = {
+                            isPromptShowing = false
+                            Toast.makeText(this, getString(R.string.auth_failed, it), Toast.LENGTH_SHORT).show()
+                            finish()
+                        }
+                    )
+            }
+        } else {
+            if (::lockOverlay.isInitialized) lockOverlay.visibility = android.view.View.GONE
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        com.rifsxd.ksunext.ui.util.AppLockManager.onActivityStart()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        com.rifsxd.ksunext.ui.util.AppLockManager.onActivityStop(this)
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean("enable_biometric_lock", false)) {
+            appLockState = true
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("appLockState", appLockState)
+        outState.putString("moduleName", moduleName)
+
+    }
+
     override fun onDestroy() {
         webView?.apply {
             stopLoading()
@@ -393,7 +534,11 @@ class WebUIActivity : ComponentActivity() {
             destroy()
         }
         webView = null
-        rootShell.runCatching { close() }
+        runCatching {
+            webviewInterface.destroy()
+            webView?.destroy()
+            rootShell?.close()
+        }
         super.onDestroy()
     }
 }

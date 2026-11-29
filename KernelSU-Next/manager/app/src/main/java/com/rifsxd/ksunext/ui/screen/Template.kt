@@ -24,6 +24,9 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import com.rifsxd.ksunext.ui.LocalNavBarEnabled
+import com.rifsxd.ksunext.ui.LocalScrollState
+import com.rifsxd.ksunext.ui.rememberScrollConnection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -31,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dergoogler.mmrl.ui.component.LabelItem
+import com.dergoogler.mmrl.ui.component.LabelItemDefaults
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
 import com.ramcosta.composedestinations.generated.destinations.TemplateEditorScreenDestination
@@ -57,6 +61,16 @@ fun AppProfileTemplateScreen(
     val viewModel = viewModel<TemplateViewModel>()
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
+    // Bottom bar scroll tracking
+    val bottomBarScrollState = LocalScrollState.current
+    val bottomBarScrollConnection = if (bottomBarScrollState != null) {
+        rememberScrollConnection(
+            isScrollingDown = bottomBarScrollState.isScrollingDown,
+            scrollOffset = bottomBarScrollState.scrollOffset,
+            previousScrollOffset = bottomBarScrollState.previousScrollOffset,
+            threshold = 30f
+        )
+    } else null
 
     LaunchedEffect(Unit) {
         if (viewModel.templateList.isEmpty()) {
@@ -72,28 +86,9 @@ fun AppProfileTemplateScreen(
     }
 
     val listState = rememberLazyListState()
-    var showFab by remember { mutableStateOf(true) }
 
-    LaunchedEffect(listState) {
-        var lastIndex = listState.firstVisibleItemIndex
-        var lastOffset = listState.firstVisibleItemScrollOffset
-
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (currIndex, currOffset) ->
-                val isScrollingDown = currIndex > lastIndex ||
-                        (currIndex == lastIndex && currOffset > lastOffset + 4)
-                val isScrollingUp = currIndex < lastIndex ||
-                        (currIndex == lastIndex && currOffset < lastOffset - 4)
-
-                when {
-                    isScrollingDown && showFab -> showFab = false
-                    isScrollingUp && !showFab -> showFab = true
-                }
-
-                lastIndex = currIndex
-                lastOffset = currOffset
-            }
-    }
+    val scrollStateOuter = LocalScrollState.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     Scaffold(
         topBar = {
@@ -104,64 +99,41 @@ fun AppProfileTemplateScreen(
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
             }
-            TopBar(
-                onBack = dropUnlessResumed { navigator.popBackStack() },
-                onSync = {
-                    scope.launch { viewModel.fetchTemplates(true) }
-                },
-                onImport = {
-                    scope.launch {
-                        clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.let {
-                            if (it.isEmpty()) {
-                                showToast(context.getString(R.string.app_profile_template_import_empty))
-                                return@let
+                    TopBar(
+                        onBack = dropUnlessResumed { navigator.popBackStack() },
+                
+                        onImport = {
+                            scope.launch {
+                                clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.let {
+                                    if (it.isEmpty()) {
+                                        showToast(context.getString(R.string.app_profile_template_import_empty))
+                                        return@let
+                                    }
+                                    viewModel.importTemplates(
+                                        it, {
+                                            showToast(context.getString(R.string.app_profile_template_import_success))
+                                            viewModel.fetchTemplates(false)
+                                        },
+                                        showToast
+                                    )
+                                }
                             }
-                            viewModel.importTemplates(
-                                it, {
-                                    showToast(context.getString(R.string.app_profile_template_import_success))
-                                    viewModel.fetchTemplates(false)
-                                },
-                                showToast
-                            )
-                        }
-                    }
-                },
-                onExport = {
-                    scope.launch {
-                        viewModel.exportTemplates(
-                            {
-                                showToast(context.getString(R.string.app_profile_template_export_empty))
-                            },
-                            {
-                                scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("template", it))) }
-                            }
-                        )
+                        },
+                        onExport = {
+                            scope.launch {
+                                viewModel.exportTemplates(
+                                    {
+                                        showToast(context.getString(R.string.app_profile_template_export_empty))
+                                    },
+                                    {
+                                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("template", it))) }
+                                    }
+                                )
 
 
-                    }
-                },
-                scrollBehavior = scrollBehavior
-            )
-        },
-        floatingActionButton = {
-            AnimatedVisibility(
-                visible = showFab,
-                enter = scaleIn(
-                    animationSpec = tween(200),
-                    initialScale = 0.8f
-                ) + fadeIn(animationSpec = tween(400)),
-                exit = scaleOut(
-                    animationSpec = tween(200),
-                    targetScale = 0.8f
-                ) + fadeOut(animationSpec = tween(400))
-            ) {
-                Box(
-                    modifier = Modifier.padding(
-                        bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    )
-                ) {
-                    ExtendedFloatingActionButton(
-                        onClick = {
+                            }
+                        },
+                        onCreate = {
                             navigator.navigate(
                                 TemplateEditorScreenDestination(
                                     TemplateViewModel.TemplateInfo(),
@@ -169,28 +141,38 @@ fun AppProfileTemplateScreen(
                                 )
                             )
                         },
-                        icon = { Icon(Icons.Filled.Add, null) },
-                        text = { Text(stringResource(id = R.string.app_profile_template_create)) },
+                        scrollBehavior = scrollBehavior
                     )
-                }
-            }
         },
+        floatingActionButton = {},
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     ) { innerPadding ->
         PullToRefreshBox(
             modifier = Modifier.padding(innerPadding),
             isRefreshing = viewModel.isRefreshing,
             onRefresh = {
-                scope.launch { viewModel.fetchTemplates() }
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                scope.launch { viewModel.fetchTemplates(true) }
             }
         ) {
-            val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val scrollState = LocalScrollState.current
+            val navBarEnabled = LocalNavBarEnabled.current
+            val isNavBarHidden = (scrollState?.isScrollingDown?.value ?: false) || (navBarEnabled?.value == false)
+            val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (isNavBarHidden) 0.dp else 112.dp
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    .let { modifier ->
+                        if (bottomBarScrollConnection != null) {
+                            modifier
+                                .nestedScroll(bottomBarScrollConnection)
+                                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                        } else {
+                            modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+                        }
+                    },
                 contentPadding = PaddingValues(
                     bottom = 16.dp + navBarPadding
                 )
@@ -233,13 +215,39 @@ private fun TemplateItem(
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    LabelItem(text = "UID: ${template.uid}")
-                    LabelItem(text = "GID: ${template.gid}")
-                    LabelItem(text = template.context)
+                    LabelItem(
+                        text = "UID: ${template.uid}"
+                    )
+                    LabelItem(
+                        text = "GID: ${template.gid}",
+                        style = LabelItemDefaults.style.copy(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    )
+                    LabelItem(
+                        text = template.context,
+                        style = LabelItemDefaults.style.copy(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    )
                     if (template.local) {
-                        LabelItem(text = "local")
+                        LabelItem(
+                            text = "local",
+                            style = LabelItemDefaults.style.copy(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer 
+                            )
+                        )
                     } else {
-                        LabelItem(text = "remote")
+                        LabelItem(
+                            text = "remote",
+                            style = LabelItemDefaults.style.copy(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        )
                     }
                 }
             }
@@ -251,9 +259,9 @@ private fun TemplateItem(
 @Composable
 private fun TopBar(
     onBack: () -> Unit,
-    onSync: () -> Unit = {},
     onImport: () -> Unit = {},
     onExport: () -> Unit = {},
+    onCreate: () -> Unit = {},
     scrollBehavior: TopAppBarScrollBehavior? = null
 ) {
     TopAppBar(
@@ -270,10 +278,10 @@ private fun TopBar(
             ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) }
         },
         actions = {
-            IconButton(onClick = onSync) {
+            IconButton(onClick = onCreate) {
                 Icon(
-                    Icons.Filled.Sync,
-                    contentDescription = stringResource(id = R.string.app_profile_template_sync)
+                    Icons.Filled.Add,
+                    contentDescription = stringResource(id = R.string.app_profile_template_create)
                 )
             }
 
