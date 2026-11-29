@@ -2,14 +2,22 @@
 #define __KSU_H_SEPOLICY
 
 #include <linux/types.h>
+#include <linux/version.h>
 
 #include "ss/policydb.h"
 
-struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol);
+/* The active policy moved out of selinux_ss in 5.10. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+#define ksu_selinux_policy selinux_ss
+#else
+#define ksu_selinux_policy selinux_policy
+#endif
+
+struct ksu_selinux_policy *ksu_dup_sepolicy(struct ksu_selinux_policy *old_pol);
 
 int ksu_policydb_fixup_len(struct policydb *db, const char *tag);
 
-void ksu_destroy_sepolicy(struct selinux_policy *orig);
+void ksu_destroy_sepolicy(struct ksu_selinux_policy *orig);
 
 // Operation on types
 bool ksu_type(struct policydb *db, const char *name, const char *attr);

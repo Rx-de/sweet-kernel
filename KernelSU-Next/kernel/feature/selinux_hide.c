@@ -70,12 +70,12 @@ typedef ssize_t (*write_op_fn)(struct file *, char *, size_t);
 
 static write_op_fn *selinux_write_op;
 
-static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
+static int security_context_to_sid_with_policy(struct ksu_selinux_policy *policy, const char *scontext, u32 scontext_len,
                                                u32 *sid, u32 def_sid, gfp_t gfp_flags, u32 *orig_sid_p, int *orig_rc_p);
-static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
+static int security_sid_to_context_with_policy(struct ksu_selinux_policy *policy, u32 sid, char **scontext,
                                                u32 *scontext_len);
 static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid);
-static void security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
+static void security_compute_av_user_with_policy(struct ksu_selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
                                                  struct av_decision *avd);
 static void (*security_dump_masked_av_fn)(struct policydb *policydb, struct context *scontext, struct context *tcontext,
                                           u16 tclass, u32 permissions, const char *reason) = NULL;
@@ -893,10 +893,10 @@ out:
     return rc;
 }
 
-static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
+static int security_context_to_sid_with_policy(struct ksu_selinux_policy *policy, const char *scontext, u32 scontext_len,
                                                u32 *sid, u32 def_sid, gfp_t gfp_flags, u32 *orig_sid_p, int *orig_rc_p)
 {
-    struct selinux_policy *orig_policy;
+    struct ksu_selinux_policy *orig_policy;
     struct policydb *policydb, *orig_policydb;
     struct sidtab *sidtab, *orig_sidtab;
     char *scontext2;
@@ -1058,7 +1058,7 @@ out:
 // parse once like security_context_to_sid(), -EAGAIN if the type mark is stale
 static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid)
 {
-    struct selinux_policy *policy;
+    struct ksu_selinux_policy *policy;
     struct context context;
     char *scontext2;
     u32 backup_sid;
@@ -1167,7 +1167,7 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
     return rc;
 }
 
-static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
+static int security_sid_to_context_with_policy(struct ksu_selinux_policy *policy, u32 sid, char **scontext,
                                                u32 *scontext_len)
 {
     struct policydb *policydb;
@@ -1199,7 +1199,7 @@ out_unlock:
     return rc;
 }
 
-static void avd_init(struct selinux_policy *policy, struct av_decision *avd)
+static void avd_init(struct ksu_selinux_policy *policy, struct av_decision *avd)
 {
     avd->allowed = 0;
     avd->auditallow = 0;
@@ -1540,7 +1540,7 @@ static void context_struct_compute_av(struct policydb *policydb, struct context 
     type_attribute_bounds_av(policydb, scontext, tcontext, tclass, avd);
 }
 
-static void __nocfi security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
+static void __nocfi security_compute_av_user_with_policy(struct ksu_selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
                                                          struct av_decision *avd)
 {
     struct policydb *policydb;

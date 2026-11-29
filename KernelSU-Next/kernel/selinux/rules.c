@@ -15,11 +15,38 @@
 #include "linux/lsm_audit.h" // IWYU pragma: keep
 #include "xfrm.h"
 
-struct selinux_policy *backup_sepolicy;
+struct ksu_selinux_policy *backup_sepolicy;
 
 #define SELINUX_POLICY_INSTEAD_SELINUX_SS
 
 #define ALL NULL
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+/* 4.14 stores the policy inside selinux_ss and protects it with policy_rwlock. */
+#define KSU_SELINUX_LOCK() write_lock_irq(&selinux_state.ss->policy_rwlock)
+#define KSU_SELINUX_UNLOCK() write_unlock_irq(&selinux_state.ss->policy_rwlock)
+#define KSU_OLD_POLICY() selinux_state.ss
+#define KSU_PUBLISH_POLICY(new_pol, old_pol) do { \
+    struct policydb ksu_old_db = selinux_state.ss->policydb; \
+    write_lock_irq(&selinux_state.ss->policy_rwlock); \
+    selinux_state.ss->policydb = (new_pol)->policydb; \
+    selinux_state.ss->latest_granting = (new_pol)->latest_granting; \
+    write_unlock_irq(&selinux_state.ss->policy_rwlock); \
+    policydb_destroy(&ksu_old_db); \
+    kfree(new_pol); \
+} while (0)
+#else
+#define KSU_SELINUX_LOCK() mutex_lock(&selinux_state.policy_mutex)
+#define KSU_SELINUX_UNLOCK() mutex_unlock(&selinux_state.policy_mutex)
+#define KSU_OLD_POLICY() \
+    rcu_dereference_protected(selinux_state.policy, \
+                              lockdep_is_held(&selinux_state.policy_mutex))
+#define KSU_PUBLISH_POLICY(new_pol, old_pol) do { \
+    rcu_assign_pointer(selinux_state.policy, new_pol); \
+    synchronize_rcu(); \
+    ksu_destroy_sepolicy(old_pol); \
+} while (0)
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0))
 extern int avc_ss_reset(u32 seqno);
@@ -44,19 +71,20 @@ static void reset_avc_cache(u32 seqno)
 
 void apply_kernelsu_rules()
 {
-    struct selinux_policy *pol, *old_pol;
+    struct ksu_selinux_policy *pol, *old_pol;
     struct policydb *db;
+    u32 new_granting;
 
     if (!getenforce()) {
         pr_info("SELinux permissive or disabled, apply rules!\n");
     }
 
-    mutex_lock(&selinux_state.policy_mutex);
+    KSU_SELINUX_LOCK();
 
-    old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
+    old_pol = KSU_OLD_POLICY();
     if (!old_pol) {
         pr_warn("SELinux policy is NULL. Skipping SELinux rules application.\n");
-        mutex_unlock(&selinux_state.policy_mutex);
+        KSU_SELINUX_UNLOCK();
         return;
     }
 
@@ -171,13 +199,12 @@ void apply_kernelsu_rules()
 
     // Return value ignored: the policy is published either way.
     ksu_policydb_fixup_len(db, "apply_kernelsu_rules");
-    rcu_assign_pointer(selinux_state.policy, pol);
-    synchronize_rcu();
-    ksu_destroy_sepolicy(old_pol);
+    new_granting = pol->latest_granting;
+    KSU_PUBLISH_POLICY(pol, old_pol);
 
-    reset_avc_cache(pol->latest_granting);
+    reset_avc_cache(new_granting);
 out_unlock:
-    mutex_unlock(&selinux_state.policy_mutex);
+    KSU_SELINUX_UNLOCK();
 }
 
 #define KSU_SEPOLICY_MAX_BATCH_SIZE (8U * 1024U * 1024U)
@@ -454,9 +481,10 @@ static int apply_one_sepolicy_cmd(struct policydb *db,
 
 int handle_sepolicy(void __user *user_data, u64 data_len)
 {
-    struct selinux_policy *pol, *old_pol;
+    struct ksu_selinux_policy *pol, *old_pol;
     struct policydb *db;
     struct sepol_batch_cursor cursor;
+    u32 new_granting;
     u8 *payload;
     int ret;
     int success_cmd_count;
@@ -484,9 +512,9 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
         pr_info("SELinux permissive or disabled when handle policy!\n");
     }
 
-    mutex_lock(&selinux_state.policy_mutex);
+    KSU_SELINUX_LOCK();
 
-    old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
+    old_pol = KSU_OLD_POLICY();
     if (!old_pol) {
         pr_warn("SELinux policy is NULL. Skipping ksu_handle_sepolicy.\n");
         ret = -EINVAL;
@@ -551,18 +579,17 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
     if (!ksu_advance_original_types(db, &old_pol->policydb, old_pol->latest_granting, pol->latest_granting))
         pr_warn("failed to carry original type metadata, use backup lookups\n");
 
-    rcu_assign_pointer(selinux_state.policy, pol);
-    synchronize_rcu();
-    ksu_destroy_sepolicy(old_pol);
+    new_granting = pol->latest_granting;
+    KSU_PUBLISH_POLICY(pol, old_pol);
 
-    reset_avc_cache(pol->latest_granting);
+    reset_avc_cache(new_granting);
     ret = success_cmd_count;
     goto out_unlock;
 
 out_drop_new_policy:
     ksu_destroy_sepolicy(pol);
 out_unlock:
-    mutex_unlock(&selinux_state.policy_mutex);
+    KSU_SELINUX_UNLOCK();
 out_free:
     kvfree(payload);
 

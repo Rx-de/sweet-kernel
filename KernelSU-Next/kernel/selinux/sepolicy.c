@@ -1008,17 +1008,17 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path,
 
 // ======== sepolicy ========
 
-void ksu_destroy_sepolicy(struct selinux_policy *pol)
+void ksu_destroy_sepolicy(struct ksu_selinux_policy *pol)
 {
     policydb_destroy(&pol->policydb);
     kfree(pol);
 }
 
-struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+struct ksu_selinux_policy *ksu_dup_sepolicy(struct ksu_selinux_policy *old_pol)
 {
     int ret;
     size_t len;
-    struct selinux_policy *new_pol;
+    struct ksu_selinux_policy *new_pol;
     void *data;
     struct policy_file fp;
 
