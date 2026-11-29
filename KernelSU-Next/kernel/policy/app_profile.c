@@ -121,7 +121,11 @@ static void disable_seccomp(void)
     fake->sighand = NULL;
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     seccomp_filter_release(fake);
+#else
+    put_seccomp_filter(fake);
+#endif
     kfree(fake);
 }
 

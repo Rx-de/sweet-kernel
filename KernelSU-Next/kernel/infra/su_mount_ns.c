@@ -25,9 +25,38 @@
 #include "infra/su_mount_ns.h"
 #include "util.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
+/* arm64 got CONFIG_ARCH_HAS_SYSCALL_WRAPPER in 4.16; before that the syscall
+ * entry points take plain arguments, not struct pt_regs. */
+#define ksu_sys_setns(fd, flags) sys_setns((fd), (flags))
+#define ksu_sys_unshare(flags) sys_unshare((flags))
+#else
+#define ksu_sys_setns(fd, flags) ksyscall(setns, (fd), (flags))
+#define ksu_sys_unshare(flags) ksyscall(unshare, (flags))
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* 4.14 has do_mount() (user path) instead of path_mount() (struct path). */
+extern long do_mount(const char *dev_name, const char __user *dir_name,
+                     const char *type_page, unsigned long flags, void *data_page);
+static inline int ksu_path_mount_private(struct path *path)
+{
+    mm_segment_t old_fs = get_fs();
+    int ret;
+
+    (void)path; /* process root == "/" */
+    set_fs(KERNEL_DS);
+    ret = do_mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL);
+    set_fs(old_fs);
+    return ret;
+}
+#else
 extern int path_mount(const char *dev_name, struct path *path,
                       const char *type_page, unsigned long flags,
                       void *data_page);
+#define ksu_path_mount_private(path) \
+    path_mount(NULL, (path), NULL, MS_PRIVATE | MS_REC, NULL)
+#endif
 
 // global mode , need CAP_SYS_ADMIN and CAP_SYS_CHROOT to perform setns
 static void ksu_mnt_ns_global(void)
@@ -97,7 +126,7 @@ try_setns:
     }
 
     fd_install(fd, ns_file);
-    ret = ksyscall(setns, fd, CLONE_NEWNS);
+    ret = ksu_sys_setns(fd, CLONE_NEWNS);
 
     ksu_close_fd(fd);
 
@@ -123,7 +152,7 @@ out:
 // individual mode , need CAP_SYS_ADMIN to perform unshare and remount
 static void ksu_mnt_ns_individual(void)
 {
-    long ret = ksyscall(unshare, CLONE_NEWNS);
+    long ret = ksu_sys_unshare(CLONE_NEWNS);
     if (ret) {
         pr_warn("call sys_unshare failed: %ld\n", ret);
         return;
@@ -132,7 +161,7 @@ static void ksu_mnt_ns_individual(void)
     // make root mount private
     struct path root_path;
     get_fs_root(current->fs, &root_path);
-    int pm_ret = path_mount(NULL, &root_path, NULL, MS_PRIVATE | MS_REC, NULL);
+    int pm_ret = ksu_path_mount_private(&root_path);
     path_put(&root_path);
 
     if (pm_ret < 0) {

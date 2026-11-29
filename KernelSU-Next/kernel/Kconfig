@@ -11,6 +11,15 @@ config KSU
 	  To compile as a module, choose M here: the
 	  module will be called kernelsu.
 
+config KSU_KPROBES_HOOK
+	bool "Use KSU-Next kprobes syscall hooks"
+	depends on KSU
+	default y
+	help
+	  Use KernelSU-Next's kprobes-based syscall hooks. This disables the
+	  legacy in-tree KernelSU hook call sites, which no longer exist in
+	  KernelSU-Next.
+
 config KSU_DEBUG
 	bool "KernelSU debug mode"
 	depends on KSU
