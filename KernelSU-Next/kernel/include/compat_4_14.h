@@ -7,11 +7,28 @@
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 /* Helpers that arrived after 4.14 and are used directly by KernelSU-Next. */
 #include <linux/sched/task.h>
+#include <linux/uaccess.h>
 #ifndef TWA_RESUME
 #define TWA_RESUME true
 #endif
 #ifndef fallthrough
 #define fallthrough do { } while (0) /* fallthrough */
+#endif
+/* 4.14 only has probe_kernel_{read,write}() for non-faulting copies. */
+#ifndef copy_from_user_nofault
+static inline unsigned long copy_from_user_nofault(void *dst,
+                                                   const void __user *src,
+                                                   size_t size)
+{
+	return (unsigned long)probe_kernel_read(dst, src, size);
+}
+#endif
+#ifndef copy_to_user_nofault
+static inline unsigned long copy_to_user_nofault(void __user *dst,
+                                                 const void *src, size_t size)
+{
+	return (unsigned long)probe_kernel_write(dst, src, size);
+}
 #endif
 #endif
 
