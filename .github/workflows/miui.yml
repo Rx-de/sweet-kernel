@@ -34,4 +34,5 @@ jobs:
           curl -s https://raw.githubusercontent.com/Rx-de/script/main/miui.sh > miui.sh
           sed -i 's/head -n 1/sed -n 1p/g' miui.sh
           chmod +x miui.sh
-          bash miui.sh 2>&1 | grep -v 'LLVM ERROR: IO failure on output stream: Broken pipe'
+          set -o pipefail
+          bash miui.sh 2>&1 | grep -v -E 'LLVM ERROR: IO failure.*Broken pipe'
