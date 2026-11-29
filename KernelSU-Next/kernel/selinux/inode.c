@@ -76,6 +76,8 @@ struct inode_security_struct *ksu_selinux_inode(const struct inode *inode)
         return ERR_PTR(-EINVAL);
     }
     return security;
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+    return inode->i_security;
 #else
     return selinux_inode(inode);
 #endif
