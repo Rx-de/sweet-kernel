@@ -8,6 +8,16 @@
 #include <linux/rculist.h>
 #include <linux/task_work.h>
 #include <linux/version.h>
+#include <linux/string.h>
+
+/* task_work_add() takes an enum since 5.0 and a bool on 4.14. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define KSU_TWA_RESUME TWA_RESUME
+#else
+#define KSU_TWA_RESUME true
+/* Present in 4.14's fs/notify/mark.c but not exported by its header. */
+extern void fsnotify_wait_marks_destroyed(void);
+#endif
 #include "klog.h" // IWYU pragma: keep
 #include "manager/throne_tracker.h"
 
@@ -45,7 +55,7 @@ static void ksu_defer_track_throne(void)
         cb = kzalloc(sizeof(*cb), GFP_KERNEL);
         if (cb) {
             cb->func = ksu_track_throne_tw_func;
-            if (!task_work_add(current, cb, TWA_RESUME))
+            if (!task_work_add(current, cb, KSU_TWA_RESUME))
                 return;
             kfree(cb);
         }
@@ -54,20 +64,51 @@ static void ksu_defer_track_throne(void)
     track_throne(false);
 }
 
+static void ksu_check_packages_list(u32 mask, const unsigned char *name,
+                                    size_t len)
+{
+    if (!name || (mask & FS_ISDIR))
+        return;
+    if (len == 13 && !memcmp(name, "packages.list", 13)) {
+        pr_info("packages.list detected: %d\n", mask);
+        ksu_defer_track_throne();
+    }
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask,
                                   struct inode *inode, struct inode *dir,
                                   const struct qstr *file_name, u32 cookie)
 {
-    if (!file_name)
-        return 0;
-    if (mask & FS_ISDIR)
-        return 0;
-    if (file_name->len == 13 && !memcmp(file_name->name, "packages.list", 13)) {
-        pr_info("packages.list detected: %d\n", mask);
-        ksu_defer_track_throne();
-    }
+    (void)mark;
+    (void)inode;
+    (void)dir;
+    (void)cookie;
+    if (file_name)
+        ksu_check_packages_list(mask, file_name->name, file_name->len);
     return 0;
 }
+#else
+static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode,
+                            struct fsnotify_mark *inode_mark,
+                            struct fsnotify_mark *vfsmount_mark,
+                            u32 mask, const void *data, int data_type,
+                            const unsigned char *file_name, u32 cookie,
+                            struct fsnotify_iter_info *iter_info)
+{
+    (void)group;
+    (void)inode;
+    (void)inode_mark;
+    (void)vfsmount_mark;
+    (void)data;
+    (void)data_type;
+    (void)cookie;
+    (void)iter_info;
+    if (file_name)
+        ksu_check_packages_list(mask, file_name, strlen(file_name));
+    return 0;
+}
+#endif
 
 /*
  * The kernel calls group->ops->free_mark() unconditionally from
@@ -80,7 +121,11 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
 }
 
 static const struct fsnotify_ops ksu_ops = {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 	.handle_inode_event = ksu_handle_inode_event,
+#else
+	.handle_event = ksu_handle_event,
+#endif
 	.free_mark = ksu_free_mark,
 };
 
@@ -96,7 +141,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
 	fsnotify_init_mark(m, g);
 	m->mask = mask;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 	if (fsnotify_add_inode_mark(m, inode, 0)) {
+#else
+	if (fsnotify_add_mark(m, inode, NULL, 0)) {
+#endif
 		fsnotify_put_mark(m);
 		return -EINVAL;
 	}
