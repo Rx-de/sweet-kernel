@@ -1163,17 +1163,50 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
     return 0;
 }
 
-static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, struct sidtab_entry *entry,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* 4.14 has no struct sidtab_entry and no SID-to-string cache.
+ * sidtab_search() returns struct context *, which is the first member of
+ * this shim entry, so the shared conversion code below stays unchanged. */
+struct ksu_sidtab_entry {
+    struct context context;
+};
+static inline struct ksu_sidtab_entry *ksu_sidtab_search_entry(struct sidtab *s, u32 sid)
+{
+    return (struct ksu_sidtab_entry *)sidtab_search(s, sid);
+}
+static inline int ksu_sidtab_sid2str_get(struct sidtab *s, struct ksu_sidtab_entry *e, char **ctx, u32 *len)
+{
+    (void)s;
+    (void)e;
+    (void)ctx;
+    (void)len;
+    return -ENOENT;
+}
+static inline void ksu_sidtab_sid2str_put(struct sidtab *s, struct ksu_sidtab_entry *e, char *ctx, u32 len)
+{
+    (void)s;
+    (void)e;
+    (void)ctx;
+    (void)len;
+}
+#else
+#define ksu_sidtab_entry sidtab_entry
+#define ksu_sidtab_search_entry sidtab_search_entry
+#define ksu_sidtab_sid2str_get sidtab_sid2str_get
+#define ksu_sidtab_sid2str_put sidtab_sid2str_put
+#endif
+
+static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, struct ksu_sidtab_entry *entry,
                                   char **scontext, u32 *scontext_len)
 {
-    int rc = sidtab_sid2str_get(sidtab, entry, scontext, scontext_len);
+    int rc = ksu_sidtab_sid2str_get(sidtab, entry, scontext, scontext_len);
 
     if (rc != -ENOENT)
         return rc;
 
     rc = context_struct_to_string(p, &entry->context, scontext, scontext_len);
     if (!rc && scontext)
-        sidtab_sid2str_put(sidtab, entry, *scontext, *scontext_len);
+        ksu_sidtab_sid2str_put(sidtab, entry, *scontext, *scontext_len);
     return rc;
 }
 
@@ -1182,7 +1215,7 @@ static int security_sid_to_context_with_policy(struct ksu_selinux_policy *policy
 {
     struct policydb *policydb;
     struct sidtab *sidtab;
-    struct sidtab_entry *entry;
+    struct ksu_sidtab_entry *entry;
     int rc = 0;
 
     if (scontext)
@@ -1195,7 +1228,7 @@ static int security_sid_to_context_with_policy(struct ksu_selinux_policy *policy
     sidtab = policy->sidtab;
 
     // removed: force
-    entry = sidtab_search_entry(sidtab, sid);
+    entry = ksu_sidtab_search_entry(sidtab, sid);
     if (!entry) {
         pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, sid);
         rc = -EINVAL;
