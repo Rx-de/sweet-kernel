@@ -12,6 +12,17 @@
 #include "linux/stop_machine.h"
 #include "asm/cacheflush.h"
 #include "asm-generic/fixmap.h"
+#include <linux/version.h>
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* 4.14 lacks these helpers used by newer KernelSU-Next. */
+#define __pte_to_phys(pte)	(pte_pfn(pte) << PAGE_SHIFT)
+static inline long copy_to_kernel_nofault(void *dst, const void *src, size_t len)
+{
+	return probe_kernel_write(dst, src, len);
+}
+#define __flush_icache_range(start, end) flush_icache_range((start), (end))
+#endif
 
 // https://github.com/fuqiuluo/ovo/blob/f7da411458e87d32438dc14fce5a3313ed0c967e/ovo/mmuhack.c#L21
 
