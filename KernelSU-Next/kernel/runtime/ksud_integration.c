@@ -565,6 +565,18 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user,
         return;
     }
 
+    if (!memcmp(path, "/system/bin/app_process", sizeof("/system/bin/app_process") - 1)) {
+        char arg0[24] = {0};
+        char arg1[24] = {0};
+        const char __user *p0 = get_user_arg_ptr(argv, 0);
+        const char __user *p1 = get_user_arg_ptr(argv, 1);
+        if (!IS_ERR(p0) && p0)
+            strncpy_from_user_nofault(arg0, p0, sizeof(arg0) - 1);
+        if (!IS_ERR(p1) && p1)
+            strncpy_from_user_nofault(arg1, p1, sizeof(arg1) - 1);
+        pr_notice("exec app_process: path=%s argv0=%s argv1=%s\n", path, arg0, arg1);
+    }
+
     ksu_handle_execveat_ksud(path, &argv, second_stage_ok);
 }
 

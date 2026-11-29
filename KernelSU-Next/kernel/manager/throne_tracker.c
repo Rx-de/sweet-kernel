@@ -40,7 +40,9 @@ static const struct cred *ksu_tracker_cred(void)
         if (cred) {
             setup_selinux(KSU_TRACKER_DOMAIN, cred);
             ksu_tracker_cred_cache = cred;
-            pr_info("tracker: using %s for packages.list\n", KSU_TRACKER_DOMAIN);
+            pr_notice("tracker: using %s for packages.list\n", KSU_TRACKER_DOMAIN);
+        } else {
+            pr_err("tracker: prepare_creds failed\n");
         }
     }
     return ksu_tracker_cred_cache ? ksu_tracker_cred_cache : ksu_cred;
