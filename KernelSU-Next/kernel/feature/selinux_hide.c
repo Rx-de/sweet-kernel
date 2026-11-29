@@ -3,6 +3,16 @@
 #include "linux/jump_label.h"
 #include "linux/rcupdate.h"
 #include "selinux/sepolicy.h"
+#include <linux/version.h>
+
+/* 4.14 keeps these policy lookup tables in flex arrays. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
+#define ksu_type_attr_map(pdb, idx) flex_array_get((pdb)->type_attr_map_array, (idx))
+#define ksu_type_val_to_struct(pdb, idx) flex_array_get_ptr((pdb)->type_val_to_struct_array, (idx))
+#else
+#define ksu_type_attr_map(pdb, idx) (&(pdb)->type_attr_map_array[(idx)])
+#define ksu_type_val_to_struct(pdb, idx) ((pdb)->type_val_to_struct[(idx)])
+#endif
 #include "selinux/selinux.h"
 #include "ss/policydb.h"
 #include <linux/audit.h>
@@ -1228,13 +1238,13 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
     struct type_datum *target;
     u32 masked = 0;
 
-    source = policydb->type_val_to_struct[scontext->type - 1];
+    source = ksu_type_val_to_struct(policydb, scontext->type - 1);
     BUG_ON(!source);
 
     if (!source->bounds)
         return;
 
-    target = policydb->type_val_to_struct[tcontext->type - 1];
+    target = ksu_type_val_to_struct(policydb, tcontext->type - 1);
     BUG_ON(!target);
 
     memset(&lo_avd, 0, sizeof(lo_avd));
@@ -1479,8 +1489,8 @@ static void context_struct_compute_av(struct policydb *policydb, struct context 
      */
     avkey.target_class = tclass;
     avkey.specified = AVTAB_AV | AVTAB_XPERMS;
-    sattr = &policydb->type_attr_map_array[scontext->type - 1];
-    tattr = &policydb->type_attr_map_array[tcontext->type - 1];
+    sattr = ksu_type_attr_map(policydb, scontext->type - 1);
+    tattr = ksu_type_attr_map(policydb, tcontext->type - 1);
     ebitmap_for_each_positive_bit(sattr, snode, i)
     {
         ebitmap_for_each_positive_bit(tattr, tnode, j)
