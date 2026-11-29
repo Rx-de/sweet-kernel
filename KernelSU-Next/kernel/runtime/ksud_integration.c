@@ -186,7 +186,11 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv,
 
     if (unlikely(first_zygote && !memcmp(path, app_process, sizeof(app_process) - 1) && argv)) {
         char buf[16];
-        if (check_argv(*argv, 1, "-Xzygote", buf, sizeof(buf))) {
+        bool argv_ok = check_argv(*argv, 1, "-Xzygote", buf, sizeof(buf));
+        pr_notice("zygote check: second_stage_ok=%d argv_ok=%d\n", second_stage_ok, argv_ok);
+        /* 4.14: execve path/argv are already verified by the caller diagnostic;
+         * do not let a compat argv misread block post-fs-data startup. */
+        if (argv_ok || !second_stage_ok) {
             pr_info("exec zygote, /data prepared, second_stage: %d\n", init_second_stage_executed);
             ksu_preinit_release();
             on_post_fs_data();

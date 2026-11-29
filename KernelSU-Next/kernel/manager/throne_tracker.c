@@ -291,6 +291,7 @@ void track_throne(bool prune_only)
 {
 	mutex_lock(&throne_tracker_mutex);
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+	pr_notice("tracker: begin cred_cache=%d\n", ksu_tracker_cred_cache != NULL);
 	const struct cred *old_cred = override_creds(ksu_tracker_cred());
 #else
 	const struct cred *old_cred = override_creds(ksu_cred);
