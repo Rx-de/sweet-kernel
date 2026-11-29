@@ -8,6 +8,15 @@
 #include "klog.h" // IWYU pragma: keep
 #include "infra/seccomp_cache.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
+/* 4.14's struct seccomp_filter has no action_cache.  Overlaying a 5.9+ layout
+ * on it makes set_bit() scribble over ->prev/->prog whenever a manager UID
+ * calls setresuid. */
+struct seccomp_filter;
+void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr) {}
+void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr) {}
+#else
+
 struct action_cache {
 	DECLARE_BITMAP(allow_native, SECCOMP_ARCH_NATIVE_NR);
 #ifdef SECCOMP_ARCH_COMPAT
@@ -63,3 +72,5 @@ void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
     }
 #endif
 }
+
+#endif /* CONFIG >= 5.9 */

@@ -566,6 +566,54 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
     ksu_execve_hook_ksud_common(filename_user, argv_user);
 }
 
+/* arm64 4.14 sys_call_table entries are called with plain syscall arguments;
+ * the __arm64_sys_*(struct pt_regs *) wrapper ABI only arrived in 4.16 with
+ * CONFIG_ARCH_HAS_SYSCALL_WRAPPER. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* Bionic/aarch64 userspace struct stat has st_size at 40.  The kernel's own
+ * asm-generic struct stat inserts __pad1 and puts it at 48. */
+#define KSU_USER_STAT_SIZE_OFFSET 40
+#else
+#define KSU_USER_STAT_SIZE_OFFSET offsetof(struct stat, st_size)
+#endif
+
+static void ksu_fstat_fix_size(void __user *statbuf)
+{
+    void __user *st_size_ptr =
+        (void __user *)((char __user *)statbuf + KSU_USER_STAT_SIZE_OFFSET);
+    long size, new_size;
+    size_t extra = ksu_rc_len + module_rc_len;
+
+    if (!copy_from_user_nofault(&size, st_size_ptr, sizeof(long))) {
+        new_size = size + extra;
+        pr_notice("adding rc len: %ld -> %ld (static=%zu module=%zu)", size,
+                  new_size, ksu_rc_len, module_rc_len);
+        if (!copy_to_user_nofault(st_size_ptr, &new_size, sizeof(long)))
+            pr_notice("added rc len");
+        else
+            pr_err("add rc len failed: statbuf 0x%lx", (unsigned long)st_size_ptr);
+    } else {
+        pr_err("read statbuf 0x%lx failed", (unsigned long)st_size_ptr);
+    }
+}
+
+static bool ksu_fstat_init_rc(unsigned int fd)
+{
+    struct file *file = fget(fd);
+    bool is_rc = false;
+
+    if (file) {
+        if (is_init_rc(file)) {
+            pr_notice("stat init.rc");
+            is_rc = true;
+            load_module_rc_once();
+        }
+        fput(file);
+    }
+    return is_rc;
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 static long (*orig_sys_read)(const struct pt_regs *regs);
 static long ksu_sys_read(const struct pt_regs *regs)
 {
@@ -582,40 +630,35 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
 {
     unsigned int fd = PT_REGS_SYSCALL_PARM1(regs);
     void __user *statbuf = (void __user *)PT_REGS_PARM2(regs);
-    bool is_rc = false;
-    long ret;
+    bool is_rc = ksu_fstat_init_rc(fd);
+    long ret = orig_sys_fstat(regs);
 
-    struct file *file = fget(fd);
-    if (file) {
-        if (is_init_rc(file)) {
-            pr_info("stat init.rc");
-            is_rc = true;
-            load_module_rc_once();
-        }
-        fput(file);
-    }
-
-    ret = orig_sys_fstat(regs);
-
-    if (is_rc) {
-        void __user *st_size_ptr = statbuf + offsetof(struct stat, st_size);
-        long size, new_size;
-        size_t extra = ksu_rc_len + module_rc_len;
-        if (!copy_from_user_nofault(&size, st_size_ptr, sizeof(long))) {
-            new_size = size + extra;
-            pr_info("adding rc len: %ld -> %ld (static=%zu module=%zu)", size, new_size, ksu_rc_len, module_rc_len);
-            if (!copy_to_user_nofault(st_size_ptr, &new_size, sizeof(long))) {
-                pr_info("added rc len");
-            } else {
-                pr_err("add rc len failed: statbuf 0x%lx", (unsigned long)st_size_ptr);
-            }
-        } else {
-            pr_err("read statbuf 0x%lx failed", (unsigned long)st_size_ptr);
-        }
-    }
-
+    if (is_rc)
+        ksu_fstat_fix_size(statbuf);
     return ret;
 }
+#else
+typedef long (*ksu_read_414_fn)(unsigned int fd, char __user *buf, size_t count);
+typedef long (*ksu_fstat_414_fn)(unsigned int fd, void __user *statbuf);
+static ksu_read_414_fn orig_sys_read_414;
+static ksu_fstat_414_fn orig_sys_fstat_414;
+
+static long ksu_sys_read_414(unsigned int fd, char __user *buf, size_t count)
+{
+    ksu_handle_sys_read(fd, &buf, &count);
+    return orig_sys_read_414(fd, buf, count);
+}
+
+static long ksu_sys_fstat_414(unsigned int fd, void __user *statbuf)
+{
+    bool is_rc = ksu_fstat_init_rc(fd);
+    long ret = orig_sys_fstat_414(fd, statbuf);
+
+    if (is_rc)
+        ksu_fstat_fix_size(statbuf);
+    return ret;
+}
+#endif
 
 static int input_handle_event_handler_pre(struct kprobe *p, struct pt_regs *regs)
 {
@@ -657,8 +700,16 @@ void __init ksu_ksud_init()
 {
     int ret;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     ksu_syscall_table_hook(__NR_read, ksu_sys_read, &orig_sys_read);
     ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, &orig_sys_fstat);
+#else
+    ksu_syscall_table_hook(__NR_read, (syscall_fn_t)ksu_sys_read_414,
+                           (syscall_fn_t *)&orig_sys_read_414);
+    ksu_syscall_table_hook(__NR_fstat, (syscall_fn_t)ksu_sys_fstat_414,
+                           (syscall_fn_t *)&orig_sys_fstat_414);
+    pr_notice("ksud: 4.14 plain-arg read/fstat hooks installed\n");
+#endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     ret = register_kprobe(&input_event_kp);
@@ -666,7 +717,7 @@ void __init ksu_ksud_init()
 #else
     /* 4.14: the input_event kprobe breaks the first gpio_keys report and
      * causes an undefined-instruction panic; safe-mode detection is skipped. */
-    pr_info("ksud: input_event_kp skipped on 4.14\n");
+    pr_notice("ksud: input_event_kp skipped on 4.14\n");
 #endif
 
     INIT_WORK(&stop_input_hook_work, do_stop_input_hook);

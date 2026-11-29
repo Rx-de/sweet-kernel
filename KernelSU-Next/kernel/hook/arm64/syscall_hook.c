@@ -219,6 +219,7 @@ void __init ksu_syscall_hook_init(void)
     if (!ksu_syscall_table)
         return;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     // Find one ni_syscall slot for the dispatcher
     if (ksu_find_ni_syscall_slots(&ni_slot, 1) < 1) {
         pr_err("failed to find ni_syscall slot for dispatcher\n");
@@ -229,6 +230,11 @@ void __init ksu_syscall_hook_init(void)
     ksu_syscall_table_hook(ksu_dispatcher_nr,
                            (syscall_fn_t)ksu_syscall_dispatcher, NULL);
     pr_info("dispatcher installed at slot %d\n", ksu_dispatcher_nr);
+#else
+    /* 4.14 passes plain syscall args to table entries, so the pt_regs-based
+     * dispatcher would fault if that slot were ever called. */
+    pr_notice("syscall dispatcher skipped on 4.14\n");
+#endif
 }
 
 void __exit ksu_syscall_hook_exit(void)
