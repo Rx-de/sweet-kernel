@@ -1089,6 +1089,8 @@ static struct dep_stack {
 	struct expr *expr;
 } *check_top;
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdangling-pointer"
 static void dep_stack_insert(struct dep_stack *stack, struct symbol *sym)
 {
 	memset(stack, 0, sizeof(*stack));
@@ -1098,6 +1100,7 @@ static void dep_stack_insert(struct dep_stack *stack, struct symbol *sym)
 	stack->sym = sym;
 	check_top = stack;
 }
+#pragma GCC diagnostic pop
 
 static void dep_stack_remove(void)
 {
