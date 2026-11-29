@@ -45,18 +45,12 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
     }
 
     if (ksu_is_allow_uid_for_current(new_uid)) {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
-        if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
-            current->seccomp.filter)
-            ksu_disable_seccomp();
-#else
         if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
             current->seccomp.filter) {
             spin_lock_irq(&current->sighand->siglock);
             ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
             spin_unlock_irq(&current->sighand->siglock);
         }
-#endif
         ksu_set_task_tracepoint_flag(current);
     } else {
         ksu_clear_task_tracepoint_flag_if_needed(current);
