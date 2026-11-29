@@ -5,6 +5,17 @@
 #include <linux/version.h>
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* Helpers that arrived after 4.14 and are used directly by KernelSU-Next. */
+#include <linux/sched/task.h>
+#ifndef TWA_RESUME
+#define TWA_RESUME true
+#endif
+#ifndef fallthrough
+#define fallthrough do { } while (0) /* fallthrough */
+#endif
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 /* SECCOMP_ARCH_NATIVE_NR was added with the seccomp action cache. On 4.14
  * the native syscall limit is exposed by asm/unistd.h as NR_syscalls. */
 #include <asm/unistd.h>
