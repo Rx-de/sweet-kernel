@@ -1089,8 +1089,17 @@ static struct dep_stack {
 	struct expr *expr;
 } *check_top;
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdangling-pointer"
+#if defined(__has_warning)
+# if __has_warning("-Wdangling-pointer")
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wdangling-pointer"
+#  define KSU_DANGLING_PRAGMA 1
+# endif
+#elif defined(__GNUC__) && __GNUC__ >= 12
+# pragma GCC diagnostic push
+# pragma GCC diagnostic ignored "-Wdangling-pointer"
+# define KSU_DANGLING_PRAGMA 1
+#endif
 static void dep_stack_insert(struct dep_stack *stack, struct symbol *sym)
 {
 	memset(stack, 0, sizeof(*stack));
@@ -1100,7 +1109,10 @@ static void dep_stack_insert(struct dep_stack *stack, struct symbol *sym)
 	stack->sym = sym;
 	check_top = stack;
 }
-#pragma GCC diagnostic pop
+#ifdef KSU_DANGLING_PRAGMA
+# pragma GCC diagnostic pop
+# undef KSU_DANGLING_PRAGMA
+#endif
 
 static void dep_stack_remove(void)
 {

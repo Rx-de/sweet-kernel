@@ -108,10 +108,11 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
  * hlist_node.pprev == list_head.prev. Map the names once instead of
  * duplicating the whole hook path. */
 #define hlist_head list_head
+#undef hlist_entry
 #define hlist_entry list_entry
+#undef hlist_for_each_entry
 #define hlist_for_each_entry list_for_each_entry
 #define first next
-#define pprev prev
 #endif
     unsigned long heads_addr;
     struct hlist_head *head;
@@ -354,7 +355,12 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
                     selected_entry = &hook->list;
                     hook->list.head = head;
                     hook->list.list.next = NULL;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+                    /* list_head.prev points at the head node itself. */
+                    hook->list.list.prev = head;
+#else
                     hook->list.list.pprev = &head->first;
+#endif
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
                     static const struct lsm_id ksu_lsm_id = { .name = "ksu", .id = 0 };
                     hook->list.lsmid = &ksu_lsm_id;
