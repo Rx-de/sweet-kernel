@@ -341,8 +341,19 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
                 } else {
                     selected_entry = &hook->list;
                     hook->list.head = head;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+                    /* 4.14 security_hook_heads entries are list_head, not
+                     * hlist_head. hlist_for_each_entry() reads
+                     * head->first, which aliases list_head.next here. */
                     hook->list.list.next = NULL;
+#else
+                    hook->list.list.next = NULL;
+#endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+                    hook->list.list.pprev = (struct hlist_node **)head;
+#else
                     hook->list.list.pprev = &head->first;
+#endif
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
                     static const struct lsm_id ksu_lsm_id = { .name = "ksu", .id = 0 };
                     hook->list.lsmid = &ksu_lsm_id;
