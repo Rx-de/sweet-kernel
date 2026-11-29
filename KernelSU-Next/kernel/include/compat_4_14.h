@@ -76,4 +76,11 @@ typedef unsigned int __poll_t;
 #endif
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
+/* kvcalloc() is the vmalloc-backed kcalloc(); 4.14 only has kzalloc(). */
+#ifndef kvcalloc
+#define kvcalloc(n, size, flags) kzalloc((n) * (size), (flags))
+#endif
+#endif
+
 #endif /* __KSU_COMPAT_4_14_H */
