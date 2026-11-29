@@ -566,6 +566,16 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user,
 void ksu_execve_hook_ksud_414(const char __user *filename_user,
                               const char __user *const __user *argv_user)
 {
+    /* ksu_cred is created before SELinux policy load, so its SID cannot
+     * access /data/app or /data/system. Give it init's domain now that the
+     * policy is loaded; applying the full KSU rules from execve deadlocks
+     * on 4.14's policy_rwlock. */
+    static bool cred_domain_fixed;
+    if (unlikely(!cred_domain_fixed)) {
+        setup_selinux(INIT_CONTEXT, ksu_cred);
+        cred_domain_fixed = true;
+    }
+
     /* 4.14: applying SELinux rules from the init execve path hangs boot;
      * only the zygote branch (post-fs-data) is needed here. */
     ksu_execve_hook_ksud_common(filename_user, argv_user, false);
