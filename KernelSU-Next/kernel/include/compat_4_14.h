@@ -4,6 +4,15 @@
 
 #include <linux/version.h>
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* SECCOMP_ARCH_NATIVE_NR was added with the seccomp action cache. On 4.14
+ * the native syscall limit is exposed by asm/unistd.h as NR_syscalls. */
+#include <asm/unistd.h>
+#ifndef SECCOMP_ARCH_NATIVE_NR
+#define SECCOMP_ARCH_NATIVE_NR NR_syscalls
+#endif
+#endif
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
 /* __poll_t arrived in 4.16; older kernels use plain unsigned int. */
 typedef unsigned int __poll_t;
