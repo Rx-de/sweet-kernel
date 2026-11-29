@@ -660,8 +660,14 @@ void __init ksu_ksud_init()
     ksu_syscall_table_hook(__NR_read, ksu_sys_read, &orig_sys_read);
     ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, &orig_sys_fstat);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     ret = register_kprobe(&input_event_kp);
     pr_info("ksud: input_event_kp: %d\n", ret);
+#else
+    /* 4.14: the input_event kprobe breaks the first gpio_keys report and
+     * causes an undefined-instruction panic; safe-mode detection is skipped. */
+    pr_info("ksud: input_event_kp skipped on 4.14\n");
+#endif
 
     INIT_WORK(&stop_input_hook_work, do_stop_input_hook);
 }

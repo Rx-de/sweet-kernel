@@ -3,12 +3,19 @@
 #include "../syscall_hook.h"
 
 #include <linux/kallsyms.h>
+#include <linux/version.h>
 #include <linux/mutex.h>
 #include <asm/cacheflush.h>
 #include "infra/symbol_resolver.h"
 #include "../patch_memory.h"
 #include "arch.h"
 #include "klog.h" // IWYU pragma: keep
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+#define KSU_NI_SYSCALL_SYMBOL "sys_ni_syscall"
+#else
+#define KSU_NI_SYSCALL_SYMBOL "__arm64_sys_ni_syscall"
+#endif
 
 syscall_fn_t *ksu_syscall_table = NULL;
 int ksu_dispatcher_nr = -1;
@@ -125,7 +132,7 @@ static int __init ksu_find_ni_syscall_slots(int *out_slots, int max_slots)
     if (!ksu_syscall_table || max_slots <= 0)
         return 0;
 
-    ni_syscall = (unsigned long)ksu_resolve_symbol_for_functable_hook("__arm64_sys_ni_syscall");
+    ni_syscall = (unsigned long)ksu_resolve_symbol_for_functable_hook(KSU_NI_SYSCALL_SYMBOL);
 
     pr_info("sys_ni_syscall: 0x%lx\n", ni_syscall);
 

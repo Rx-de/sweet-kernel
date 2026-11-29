@@ -116,4 +116,23 @@ typedef unsigned int __poll_t;
 #endif
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0) && defined(__aarch64__)
+/* arm64 4.14 has no pmd_leaf()/pud_leaf()/__{pmd,pud}_to_phys(). Kernel text
+ * is mapped through 2 MiB PMD block mappings; without these shims the page
+ * table walk in phys_from_virt() rejects every target with -ENOENT and all
+ * ksu_patch_text() calls silently fail. */
+#ifndef pmd_leaf
+#define pmd_leaf(pmd) pmd_sect(pmd)
+#endif
+#ifndef pud_leaf
+#define pud_leaf(pud) pud_sect(pud)
+#endif
+#ifndef __pmd_to_phys
+#define __pmd_to_phys(pmd) (pmd_pfn(pmd) << PAGE_SHIFT)
+#endif
+#ifndef __pud_to_phys
+#define __pud_to_phys(pud) (pud_pfn(pud) << PAGE_SHIFT)
+#endif
+#endif
+
 #endif /* __KSU_COMPAT_4_14_H */
