@@ -13,10 +13,6 @@
 #include <linux/version.h>
 #include <linux/mount.h>
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
-typedef unsigned int __poll_t;
-#endif
-
 #include "objsec.h"
 
 #include "ksu.h"
