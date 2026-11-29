@@ -11,12 +11,41 @@
 #include <linux/version.h>
 
 #include "policy/allowlist.h"
+#include "selinux/selinux.h"
 #include "manager/apk_sign.h"
 #include "klog.h" // IWYU pragma: keep
 #include "manager/manager_identity.h"
 #include "manager/throne_tracker.h"
 
 static DEFINE_MUTEX(throne_tracker_mutex);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/*
+ * 4.14: ksu_cred is fixed to init's domain because applying the KSU policy
+ * from execve deadlocks on policy_rwlock. init cannot read packages.list
+ * (packages_list_file), so keep a dedicated copy of ksu_cred in the
+ * system_server domain only for throne tracking.
+ */
+#define KSU_TRACKER_DOMAIN "u:r:system_server:s0"
+
+static struct cred *ksu_tracker_cred_cache;
+
+static const struct cred *ksu_tracker_cred(void)
+{
+    if (unlikely(!ksu_tracker_cred_cache)) {
+        const struct cred *old = override_creds(ksu_cred);
+        struct cred *cred = prepare_creds();
+        revert_creds(old);
+
+        if (cred) {
+            setup_selinux(KSU_TRACKER_DOMAIN, cred);
+            ksu_tracker_cred_cache = cred;
+            pr_info("tracker: using %s for packages.list\n", KSU_TRACKER_DOMAIN);
+        }
+    }
+    return ksu_tracker_cred_cache ? ksu_tracker_cred_cache : ksu_cred;
+}
+#endif
 
 uid_t ksu_manager_appid = KSU_INVALID_APPID;
 
@@ -259,7 +288,11 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
 void track_throne(bool prune_only)
 {
 	mutex_lock(&throne_tracker_mutex);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+	const struct cred *old_cred = override_creds(ksu_tracker_cred());
+#else
 	const struct cred *old_cred = override_creds(ksu_cred);
+#endif
 	struct file *fp = filp_open(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
 	if (IS_ERR(fp)) {
 		pr_err("%s: open " SYSTEM_PACKAGES_LIST_PATH " failed: %ld\n", __func__,
