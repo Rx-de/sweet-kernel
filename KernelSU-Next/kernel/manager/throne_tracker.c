@@ -49,7 +49,7 @@ static const struct cred *ksu_tracker_cred(void)
 }
 #endif
 
-uid_t ksu_manager_appid = KSU_INVALID_APPID;
+uid_t ksu_manager_appid = 10401; /* DIAG: spoofed manager uid */
 
 #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
 

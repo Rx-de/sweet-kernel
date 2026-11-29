@@ -83,7 +83,7 @@ static int ksu_install_fd_with_permissions(unsigned int fd_flags, unsigned long 
     }
 
     fd_install(fd, filp);
-    pr_notice("ksu fd installed: %d for pid %d\n", fd, current->pid);
+    pr_err("ksu fd installed: %d for pid %d\n", fd, current->pid);
     return fd;
 }
 

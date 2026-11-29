@@ -33,7 +33,7 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
         spin_unlock_irq(&current->sighand->siglock);
 
         int ksu_fd = ksu_install_fd();
-        pr_notice("setuid: manager uid=%u fd=%d\n", new_uid, ksu_fd);
+        pr_err("setuid: manager uid=%u fd=%d\n", new_uid, ksu_fd);
         return 0;
     }
 
