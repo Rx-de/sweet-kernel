@@ -83,4 +83,37 @@ typedef unsigned int __poll_t;
 #endif
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
+/* symtab_search()/symtab_insert() were added in 5.9; 4.14 uses hashtab directly. */
+#ifndef symtab_search
+#define symtab_search(s, name) hashtab_search((s)->table, name)
+#endif
+#ifndef symtab_insert
+#define symtab_insert(s, name, datum) hashtab_insert((s)->table, name, datum)
+#endif
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+/* Before the 5.10 policy/state split the live policy and the SELinux status
+ * page live in selinux_state.ss (struct selinux_ss), not in selinux_state. */
+#define ksu_live_policy() selinux_state.ss
+#define ksu_status_lock() selinux_state.ss->status_lock
+#define ksu_status_page() selinux_state.ss->status_page
+#else
+#define ksu_live_policy() rcu_dereference(selinux_state.policy)
+#define ksu_status_lock() selinux_state.status_lock
+#define ksu_status_page() selinux_state.status_page
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* 4.14 uses a boolean audit flag and current->audit_context directly;
+ * CAP_OPT_NOAUDIT and audit_context() arrived in 5.0. */
+#ifndef CAP_OPT_NOAUDIT
+#define CAP_OPT_NOAUDIT SECURITY_CAP_NOAUDIT
+#endif
+#ifndef audit_context
+#define audit_context() (current->audit_context)
+#endif
+#endif
+
 #endif /* __KSU_COMPAT_4_14_H */

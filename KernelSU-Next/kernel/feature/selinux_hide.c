@@ -468,15 +468,15 @@ static struct page *fake_status = NULL;
 
 static void initialize_fake_status()
 {
-    mutex_lock(&selinux_state.status_lock);
+    mutex_lock(&ksu_status_lock());
     if (fake_status)
         goto out;
-    if (!selinux_state.status_page) {
+    if (!ksu_status_page()) {
         pr_warn("initialize_fake_status: status_page not exist\n");
         goto out;
     }
 
-    struct selinux_kernel_status *status = page_address(selinux_state.status_page);
+    struct selinux_kernel_status *status = page_address(ksu_status_page());
     if (!status->enforcing && !ksu_late_loaded) {
         pr_warn("initialize_fake_status: skip not enforcing\n");
         goto out;
@@ -512,7 +512,7 @@ static void initialize_fake_status()
             new_status->policyload, new_status->enforcing);
 
 out:
-    mutex_unlock(&selinux_state.status_lock);
+    mutex_unlock(&ksu_status_lock());
 }
 
 typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
@@ -755,11 +755,11 @@ void __exit ksu_selinux_hide_exit()
     }
     mutex_unlock(&selinux_hide_mutex);
     ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
-    mutex_lock(&selinux_state.status_lock);
+    mutex_lock(&ksu_status_lock());
     if (fake_status)
         __free_page(fake_status);
     fake_status = NULL;
-    mutex_unlock(&selinux_state.status_lock);
+    mutex_unlock(&ksu_status_lock());
 }
 
 void ksu_selinux_hide_drop_backup_if_unused()
@@ -933,7 +933,7 @@ retry:
     rcu_read_lock();
     policydb = &policy->policydb;
     sidtab = policy->sidtab;
-    orig_policy = rcu_dereference(selinux_state.policy);
+    orig_policy = ksu_live_policy();
     orig_policydb = &orig_policy->policydb;
     orig_sidtab = orig_policy->sidtab;
 
@@ -1086,7 +1086,7 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len, 
     *sid = SECSID_NULL;
 retry:
     rcu_read_lock();
-    policy = rcu_dereference(selinux_state.policy);
+    policy = ksu_live_policy();
     rc = backup_string_to_context_struct(&backup_sepolicy->policydb, &policy->policydb, backup_sepolicy->sidtab,
                                          scontext2, &context, policy->latest_granting, SECSID_NULL);
     if (rc)
