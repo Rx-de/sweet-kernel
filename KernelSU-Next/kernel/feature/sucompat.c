@@ -291,10 +291,8 @@ static bool ksu_414_allow_su(void)
 	uid_t uid = current_uid().val;
 	bool trusted = uid == 2000 && ksu_shell_su_trusted_ancestor();
 
-	if (uid == 2000) {
-		pr_err("su414: uid=%u trusted=%d (allow for test)\n", uid, trusted);
-		return true;
-	}
+	if (uid == 2000)
+		pr_err("su414: uid=%u trusted=%d\n", uid, trusted);
 	if (trusted)
 		return true;
 	return ksu_is_allow_uid_for_current(uid);
@@ -388,6 +386,19 @@ static long ksu_exec_su_414(const char __user *filename, const char __user *cons
 	return ret;
 }
 
+static bool ksu_414_argv_is_su(const char __user *const __user *argv)
+{
+	const char __user *arg0;
+	char buf[32];
+
+	if (!argv || copy_from_user(&arg0, argv, sizeof(arg0)) || !arg0)
+		return false;
+	memset(buf, 0, sizeof(buf));
+	if (strncpy_from_user(buf, arg0, sizeof(buf) - 1) < 0)
+		return false;
+	return !strcmp(buf, "su") || !strcmp(buf, "/system/bin/su");
+}
+
 static long ksu_sys_execve_414(const char __user *filename, const char __user *const __user *argv,
                                const char __user *const __user *envp)
 {
@@ -398,8 +409,10 @@ static long ksu_sys_execve_414(const char __user *filename, const char __user *c
 
 	ksu_execve_hook_ksud_414(filename, argv);
 
-	if (ksu_414_allow_su() && ksu_414_is_su(fn))
+	if (ksu_414_allow_su() && (ksu_414_is_su(fn) || ksu_414_argv_is_su(argv))) {
+		pr_err("su414: execve redirect uid=%u\n", current_uid().val);
 		return ksu_exec_su_414(filename, argv, envp);
+	}
 	return orig_execve_414(filename, argv, envp);
 }
 
@@ -407,23 +420,22 @@ static long ksu_sys_execveat_414(int dirfd, const char __user *pathname,
                                  const char __user *const __user *argv,
                                  const char __user *const __user *envp, int flags)
 {
-	const char __user *fn;
-
 	/* Install the inheritable driver fd before any early return: bionic
 	 * reaches ksud through execveat(AT_EMPTY_PATH, "/proc/self/fd/N"), which
 	 * used to skip this hook entirely. */
 	if (pathname)
 		ksu_execve_hook_ksud_414(pathname, argv);
 
+	if (ksu_414_allow_su() && (ksu_414_is_su(pathname) || ksu_414_argv_is_su(argv))) {
+		pr_err("su414: execveat redirect uid=%u\n", current_uid().val);
+		return ksu_exec_su_414(pathname, argv, envp);
+	}
+
 	if (dirfd != AT_FDCWD || flags)
 		return orig_execveat_414(dirfd, pathname, argv, envp, flags);
 	if (!pathname)
 		return orig_execveat_414(dirfd, pathname, argv, envp, flags);
 
-	fn = (const char __user *)untagged_addr((unsigned long)pathname);
-
-	if (ksu_414_allow_su() && ksu_414_is_su(fn))
-		return ksu_exec_su_414(pathname, argv, envp);
 	return orig_execveat_414(dirfd, pathname, argv, envp, flags);
 }
 #endif
