@@ -388,14 +388,18 @@ static long ksu_sys_execveat_414(int dirfd, const char __user *pathname,
 {
 	const char __user *fn;
 
+	/* Install the inheritable driver fd before any early return: bionic
+	 * reaches ksud through execveat(AT_EMPTY_PATH, "/proc/self/fd/N"), which
+	 * used to skip this hook entirely. */
+	if (pathname)
+		ksu_execve_hook_ksud_414(pathname, argv);
+
 	if (dirfd != AT_FDCWD || flags)
 		return orig_execveat_414(dirfd, pathname, argv, envp, flags);
 	if (!pathname)
 		return orig_execveat_414(dirfd, pathname, argv, envp, flags);
 
 	fn = (const char __user *)untagged_addr((unsigned long)pathname);
-
-	ksu_execve_hook_ksud_414(pathname, argv);
 
 	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(fn))
 		return ksu_exec_su_414(pathname, argv, envp);
