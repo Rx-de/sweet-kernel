@@ -13,7 +13,6 @@
 #include <linux/uidgid.h>
 
 #include "policy/allowlist.h"
-#include "policy/app_profile.h"
 #include "hook/setuid_hook.h"
 #include "hook/syscall_hook.h"
 #include "klog.h" // IWYU pragma: keep
@@ -28,16 +27,10 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
     // we rely on the fact that zygote always call setresuid(3) with same uids
 
     if (unlikely(is_uid_manager(new_uid))) {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
-        /* 4.14 has no seccomp action cache; drop the filter so child ksud
-         * processes can use the reboot magic to install the driver fd. */
-        ksu_disable_seccomp();
-#else
         spin_lock_irq(&current->sighand->siglock);
         ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);
-        spin_unlock_irq(&current->sighand->siglock);
-#endif
         ksu_set_task_tracepoint_flag(current);
+        spin_unlock_irq(&current->sighand->siglock);
 
         /* Inherit across exec: ksud children cannot call the reboot magic
          * because 4.14 has no seccomp action cache. */

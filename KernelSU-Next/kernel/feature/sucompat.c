@@ -353,6 +353,11 @@ static long ksu_exec_su_414(const char __user *filename, const char __user *cons
 	if (ret)
 		pr_err("escape_with_root_profile failed: %ld\n", ret);
 
+	/* The manager's seccomp filter blocks the reboot magic in ksud children.
+	 * Install an inheritable driver fd now so ksud can claim it after exec. */
+	int ksu_fd = ksu_install_fd_inherit();
+	pr_err("su exec ksud: inherit fd=%d\n", ksu_fd);
+
 	ret = orig_execveat_414(tmp_fd, empty_user_path(), argv, envp, AT_EMPTY_PATH);
 	if (ret < 0) {
 		ksu_close_fd(tmp_fd);
