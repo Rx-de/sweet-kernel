@@ -145,10 +145,11 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
      * sys_reboot(0xfee1dead, 0x28121969, 0xa1b2c3d4, ...), which triggers
      * sysrq "Kill All Tasks" and panics init when the manager opens.
      * Neutralise only this exact triplet; normal reboots are untouched. */
-    if (magic1 == (int)0xfee1dead && magic2 == (int)0x28121969 &&
-        cmd == 0xa1b2c3d4u) {
-        pr_err("sys_reboot: blocked libadbroot sysrq cmd 0x%x\n", cmd);
+    if (cmd == 0xa1b2c3d4u) {
+        pr_err("sys_reboot: libadbroot m1=0x%x m2=0x%x cmd=0x%x uid=%d\n",
+               (unsigned int)magic1, (unsigned int)magic2, cmd, current_uid().val);
         PT_REGS_SYSCALL_PARM1(real_regs) = 0;
+        PT_REGS_PARM3(real_regs) = 0;
         return 0;
     }
 

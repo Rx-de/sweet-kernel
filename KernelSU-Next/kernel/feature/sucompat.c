@@ -298,16 +298,22 @@ static bool ksu_414_allow_su(void)
 	return ksu_is_allow_uid_for_current(uid);
 }
 
+static int su414_path_logs;
+
 static bool ksu_414_is_su(const char __user *pathname)
 {
 	char path[sizeof(su_path) + 1];
+	bool match;
 
 	if (!pathname)
 		return false;
 	memset(path, 0, sizeof(path));
 	if (strncpy_from_user_nofault(path, pathname, sizeof(path)) < 0)
 		return false;
-	return !memcmp(path, su_path, sizeof(su_path));
+	match = !memcmp(path, su_path, sizeof(su_path));
+	if (current_uid().val == 2000 && su414_path_logs++ < 40)
+		pr_err("su414: path=%s match=%d\n", path, match);
+	return match;
 }
 
 static long ksu_sys_newfstatat_414(int dirfd, const char __user *pathname, void __user *statbuf, int flags)
@@ -319,6 +325,7 @@ static long ksu_sys_newfstatat_414(int dirfd, const char __user *pathname, void 
 		/* /data/adb is root-only: the existence check must run with ksu_cred,
 		 * otherwise is_ksud_exists() always fails for the shell uid. */
 		old_cred = override_creds(ksu_cred);
+		pr_err("su414: stat ksud exists=%d\n", is_ksud_exists());
 		if (is_ksud_exists()) {
 			ksu_compat_sulog('s');
 			pr_err("su414: stat redirect\n");
@@ -338,6 +345,7 @@ static long ksu_sys_faccessat_414(int dirfd, const char __user *pathname, int mo
 
 	if (ksu_414_allow_su() && ksu_414_is_su(pathname)) {
 		old_cred = override_creds(ksu_cred);
+		pr_err("su414: faccessat ksud exists=%d\n", is_ksud_exists());
 		if (is_ksud_exists()) {
 			ksu_compat_sulog('a');
 			pr_err("su414: faccessat redirect\n");
