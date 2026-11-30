@@ -590,14 +590,14 @@ void ksu_execve_hook_ksud_414(const char __user *filename_user,
                               const char __user *const __user *argv_user)
 {
     /* Android closes every fd except stdio before execve, so the manager's
-     * inherited driver fd is gone in ksud children. Reinstall it here while
-     * the child still runs as the manager UID. */
-    if (is_uid_manager(current_uid().val) && filename_user) {
-        char path[sizeof(KSUD_PATH) + 1];
-        int len = strncpy_from_user(path, filename_user, sizeof(path));
-        if (len == (int)sizeof(KSUD_PATH) - 1 && !strcmp(path, KSUD_PATH)) {
+     * inherited driver fd is gone in ksud children. Reinstall it here. */
+    if (filename_user) {
+        char path[64];
+        memset(path, 0, sizeof(path));
+        if (strncpy_from_user(path, filename_user, sizeof(path) - 1) >= 0 &&
+            strstr(path, "ksud")) {
             int fd = ksu_install_fd_inherit();
-            pr_err("exec ksud: manager uid=%u fd=%d\n", current_uid().val, fd);
+            pr_err("exec ksud: path=%s uid=%u fd=%d\n", path, current_uid().val, fd);
         }
     }
 
