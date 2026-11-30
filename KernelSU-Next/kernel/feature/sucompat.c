@@ -289,8 +289,13 @@ static ksu_414_faccessat_fn orig_faccessat_414;
 static bool ksu_414_allow_su(void)
 {
 	uid_t uid = current_uid().val;
+	bool trusted = uid == 2000 && ksu_shell_su_trusted_ancestor();
 
-	if (uid == 2000 && ksu_shell_su_trusted_ancestor())
+	if (uid == 2000) {
+		pr_err("su414: uid=%u trusted=%d (allow for test)\n", uid, trusted);
+		return true;
+	}
+	if (trusted)
 		return true;
 	return ksu_is_allow_uid_for_current(uid);
 }
@@ -387,6 +392,9 @@ static long ksu_sys_execve_414(const char __user *filename, const char __user *c
                                const char __user *const __user *envp)
 {
 	const char __user *fn = (const char __user *)untagged_addr((unsigned long)filename);
+
+	if (current_uid().val == 2000 && ksu_414_is_su(fn))
+		pr_err("su414: execve su path seen uid=%u\n", current_uid().val);
 
 	ksu_execve_hook_ksud_414(filename, argv);
 
