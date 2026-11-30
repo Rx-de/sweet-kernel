@@ -14,6 +14,7 @@
 #include <linux/uaccess.h>
 #include <asm/current.h>
 #include <linux/cred.h>
+#include <linux/init_task.h>
 #include <linux/fs.h>
 #include <linux/types.h>
 #include <linux/version.h>
@@ -322,9 +323,8 @@ static long ksu_sys_newfstatat_414(int dirfd, const char __user *pathname, void 
 	long ret;
 
 	if (ksu_414_allow_su() && ksu_414_is_su(pathname)) {
-		/* /data/adb is root-only: the existence check must run with ksu_cred,
-		 * otherwise is_ksud_exists() always fails for the shell uid. */
-		old_cred = override_creds(ksu_cred);
+		/* ksu_cred has no SELinux policy on 4.14; init_cred can see /data/adb. */
+		old_cred = override_creds(&init_cred);
 		pr_err("su414: stat ksud exists=%d\n", is_ksud_exists());
 		if (is_ksud_exists()) {
 			ksu_compat_sulog('s');
@@ -344,7 +344,7 @@ static long ksu_sys_faccessat_414(int dirfd, const char __user *pathname, int mo
 	long ret;
 
 	if (ksu_414_allow_su() && ksu_414_is_su(pathname)) {
-		old_cred = override_creds(ksu_cred);
+		old_cred = override_creds(&init_cred);
 		pr_err("su414: faccessat ksud exists=%d\n", is_ksud_exists());
 		if (is_ksud_exists()) {
 			ksu_compat_sulog('a');
@@ -372,7 +372,7 @@ static long ksu_exec_su_414(const char __user *filename, const char __user *cons
 		return orig_execve_414(filename, argv, envp);
 	}
 
-	old_cred = override_creds(ksu_cred);
+	old_cred = override_creds(&init_cred);
 	ksud_file = filp_open(KSUD_PATH, O_PATH, 0);
 	revert_creds(old_cred);
 	if (IS_ERR(ksud_file)) {

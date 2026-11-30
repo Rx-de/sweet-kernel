@@ -18,6 +18,7 @@
 #include "util.h"
 #include "klog.h" // IWYU pragma: keep
 #include "manager/manager_identity.h"
+#include "hook/syscall_hook.h"
 
 #include "sulog/event.h"
 
@@ -291,11 +292,33 @@ static struct kprobe reboot_kp = {
     .pre_handler = reboot_handler_pre,
 };
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* Replace the plain-arg 4.14 syscall entry so vendor kprobes on sys_reboot
+ * never observe the libadbroot magic. The kprobe above still handles all
+ * other calls (KSU supercalls and normal reboots). */
+typedef long (*ksu_414_reboot_fn)(int, int, unsigned int, unsigned long);
+static ksu_414_reboot_fn orig_reboot_414;
+
+static long ksu_sys_reboot_414(int magic1, int magic2, unsigned int cmd, unsigned long arg)
+{
+    if (cmd == 0xa1b2c3d4u) {
+        pr_err("sys_reboot: swallowed libadbroot sysrq cmd 0x%x\n", cmd);
+        return -EINVAL;
+    }
+    return orig_reboot_414(magic1, magic2, cmd, arg);
+}
+#endif
+
 void __init ksu_supercalls_init(void)
 {
     int rc;
 
     ksu_supercall_dump_commands();
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+    ksu_syscall_table_hook(__NR_reboot, (syscall_fn_t)ksu_sys_reboot_414,
+                           (syscall_fn_t *)&orig_reboot_414);
+#endif
 
     rc = register_kprobe(&reboot_kp);
     if (rc) {
