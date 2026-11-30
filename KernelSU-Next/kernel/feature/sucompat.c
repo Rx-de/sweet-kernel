@@ -26,6 +26,7 @@
 #include "klog.h" // IWYU pragma: keep
 #include "runtime/ksud.h"
 #include "feature/sucompat.h"
+#include "feature/shell_su_adb_only.h"
 #include "policy/app_profile.h"
 #include "hook/syscall_hook.h"
 #include "supercall/supercall.h"
@@ -282,6 +283,18 @@ static ksu_414_execveat_fn orig_execveat_414;
 static ksu_414_stat_fn orig_newfstatat_414;
 static ksu_414_faccessat_fn orig_faccessat_414;
 
+/* allow_shell is off in release builds, but a real `adb shell` session is a
+ * trusted shell: let it use su when it descends from adbd (or a KSU domain).
+ */
+static bool ksu_414_allow_su(void)
+{
+	uid_t uid = current_uid().val;
+
+	if (uid == 2000 && ksu_shell_su_trusted_ancestor())
+		return true;
+	return ksu_is_allow_uid_for_current(uid);
+}
+
 static bool ksu_414_is_su(const char __user *pathname)
 {
 	char path[sizeof(su_path) + 1];
@@ -299,7 +312,7 @@ static long ksu_sys_newfstatat_414(int dirfd, const char __user *pathname, void 
 	const struct cred *old_cred;
 	long ret;
 
-	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(pathname) && is_ksud_exists()) {
+	if (ksu_414_allow_su() && ksu_414_is_su(pathname) && is_ksud_exists()) {
 		ksu_compat_sulog('s');
 		old_cred = override_creds(ksu_cred);
 		ret = orig_newfstatat_414(dirfd, ksud_user_path(), statbuf, flags);
@@ -314,7 +327,7 @@ static long ksu_sys_faccessat_414(int dirfd, const char __user *pathname, int mo
 	const struct cred *old_cred;
 	long ret;
 
-	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(pathname) && is_ksud_exists()) {
+	if (ksu_414_allow_su() && ksu_414_is_su(pathname) && is_ksud_exists()) {
 		ksu_compat_sulog('a');
 		old_cred = override_creds(ksu_cred);
 		ret = orig_faccessat_414(dirfd, ksud_user_path(), mode, flags);
@@ -377,7 +390,7 @@ static long ksu_sys_execve_414(const char __user *filename, const char __user *c
 
 	ksu_execve_hook_ksud_414(filename, argv);
 
-	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(fn))
+	if (ksu_414_allow_su() && ksu_414_is_su(fn))
 		return ksu_exec_su_414(filename, argv, envp);
 	return orig_execve_414(filename, argv, envp);
 }
@@ -401,7 +414,7 @@ static long ksu_sys_execveat_414(int dirfd, const char __user *pathname,
 
 	fn = (const char __user *)untagged_addr((unsigned long)pathname);
 
-	if (ksu_is_allow_uid_for_current(current_uid().val) && ksu_414_is_su(fn))
+	if (ksu_414_allow_su() && ksu_414_is_su(fn))
 		return ksu_exec_su_414(pathname, argv, envp);
 	return orig_execveat_414(dirfd, pathname, argv, envp, flags);
 }

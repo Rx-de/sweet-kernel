@@ -41,6 +41,11 @@ static bool has_trusted_ancestor(void)
     return found;
 }
 
+bool ksu_shell_su_trusted_ancestor(void)
+{
+	return has_trusted_ancestor();
+}
+
 bool ksu_shell_su_allowed_for_current(void)
 {
     if (!static_branch_unlikely(&ksu_shell_su_adb_only)) {
