@@ -30,6 +30,8 @@
 #include "hook/syscall_hook.h"
 #include "hook/syscall_event_bridge.h"
 #include "preinit/preinit.h"
+#include "manager/manager_identity.h"
+#include "supercall/supercall.h"
 
 // clang-format off
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
@@ -587,6 +589,18 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user,
 void ksu_execve_hook_ksud_414(const char __user *filename_user,
                               const char __user *const __user *argv_user)
 {
+    /* Android closes every fd except stdio before execve, so the manager's
+     * inherited driver fd is gone in ksud children. Reinstall it here while
+     * the child still runs as the manager UID. */
+    if (is_uid_manager(current_uid().val) && filename_user) {
+        char path[sizeof(KSUD_PATH) + 1];
+        int len = strncpy_from_user(path, filename_user, sizeof(path));
+        if (len == (int)sizeof(KSUD_PATH) - 1 && !strcmp(path, KSUD_PATH)) {
+            int fd = ksu_install_fd_inherit();
+            pr_err("exec ksud: manager uid=%u fd=%d\n", current_uid().val, fd);
+        }
+    }
+
     /* ksu_cred is created before SELinux policy load, so its SID cannot
      * access /data/app or /data/system. Give it init's domain now that the
      * policy is loaded; applying the full KSU rules from execve deadlocks
