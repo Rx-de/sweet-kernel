@@ -6,7 +6,6 @@
 #include <linux/kprobes.h>
 #include <linux/pid.h>
 #include <linux/slab.h>
-#include <linux/signal.h>
 #include <linux/syscalls.h>
 #include <linux/task_work.h>
 #include <linux/uaccess.h>
@@ -293,28 +292,6 @@ static struct kprobe reboot_kp = {
     .pre_handler = reboot_handler_pre,
 };
 
-/* No kill()/sysrq write reached init, so the fatal signal is generated inside
- * the kernel. Trace those signals and drop fatal ones aimed at global init. */
-static int send_sig_handler_pre(struct kprobe *kp, struct pt_regs *regs)
-{
-    int sig = (int)PT_REGS_PARM1(regs);
-    struct task_struct *target = (struct task_struct *)PT_REGS_PARM3(regs);
-
-    if (!target || target->pid != 1)
-        return 0;
-
-    pr_err("send_sig: sig=%d pid=1 from uid=%d comm=%s\n",
-           sig, current_uid().val, current->comm);
-    if (sig == 1 || sig == 2 || sig == 3 || sig == 9 || sig == 15 || sig > 64)
-        PT_REGS_PARM1(regs) = 0;
-    return 0;
-}
-
-static struct kprobe send_sig_kp = {
-    .symbol_name = "do_send_sig_info",
-    .pre_handler = send_sig_handler_pre,
-};
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 /* Replace the plain-arg 4.14 syscall entry so vendor kprobes on sys_reboot
  * never observe the libadbroot magic. The kprobe above still handles all
@@ -402,12 +379,6 @@ void __init ksu_supercalls_init(void)
     int rc;
 
     ksu_supercall_dump_commands();
-
-    print_fatal_signals = 1;
-
-    rc = register_kprobe(&send_sig_kp);
-    if (rc)
-        pr_err("do_send_sig_info kprobe failed: %d\n", rc);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
     ksu_syscall_table_hook(__NR_reboot, (syscall_fn_t)ksu_sys_reboot_414,
