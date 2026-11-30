@@ -11,6 +11,7 @@
 #include "runtime/ksud.h"
 #include "manager/manager_observer.h"
 #include "manager/throne_tracker.h"
+#include "selinux/selinux.h"
 
 bool ksu_module_mounted __read_mostly = false;
 bool ksu_boot_completed __read_mostly = false;
@@ -28,6 +29,14 @@ void on_post_fs_data(void)
 
     done = true;
     pr_notice("on_post_fs_data!\n");
+
+    /* 4.14 skips the /system/bin/init second_stage branch, so the ksu domain
+     * was never injected into policy and ksu_cred kept its pre-policy SID.
+     * Apply the rules here, after policy load, then move ksu_cred to ksu so it
+     * can reach /data/adb/ksud (init's domain cannot on this vendor policy). */
+    apply_kernelsu_rules();
+    cache_sid();
+    setup_ksu_cred();
 
     ksu_load_allow_list();
     ksu_observer_init();
