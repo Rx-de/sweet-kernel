@@ -74,11 +74,16 @@ static char __user *empty_user_path(void)
 
 static const char su_path[] = SU_PATH;
 
+static int ksud_path_err_logs;
+
 static bool is_ksud_exists()
 {
 	struct path path;
+	int err = kern_path(KSUD_PATH, 0, &path);
 
-	if (kern_path(KSUD_PATH, 0, &path) < 0) {
+	if (err) {
+		if (ksud_path_err_logs++ < 10)
+			pr_err("su414: kern_path ksud err=%d\n", err);
 		return false;
 	}
 	path_put(&path);

@@ -307,26 +307,29 @@ static long ksu_sys_reboot_414(int magic1, int magic2, unsigned int cmd, unsigne
     }
     return orig_reboot_414(magic1, magic2, cmd, arg);
 }
-#endif
 
-/* Xiaomi's libadbroot writes the sysrq key 'i' through /proc/sysrq-trigger,
- * which calls __handle_sysrq() directly (not handle_sysrq()). Drop destructive
- * keys at that common entry; 'h' only prints help. */
-static int sysrq_handler_pre(struct kprobe *p, struct pt_regs *regs)
+/* libadbroot gives up on sys_reboot() and writes 'i' to /proc/sysrq-trigger.
+ * A kprobe on __handle_sysrq() corrupts its single-step slot on this vendor
+ * 4.14 tree, so drop the write at the plain-arg syscall entry instead. */
+typedef long (*ksu_414_write_fn)(unsigned int, const char __user *, size_t);
+static ksu_414_write_fn orig_write_414;
+
+static long ksu_sys_write_414(unsigned int fd, const char __user *buf, size_t count)
 {
-    int key = (int)PT_REGS_PARM1(regs);
+    struct fd f = fdget(fd);
+    char c;
 
-    if (key == 'i' || key == 'b') {
-        pr_err("sysrq: blocked key %c from uid=%d\n", key, current_uid().val);
-        PT_REGS_PARM1(regs) = 'h';
+    if (f.file && f.file->f_path.dentry && count && !get_user(c, buf) &&
+        !strcmp(f.file->f_path.dentry->d_name.name, "sysrq-trigger") &&
+        (c == 'i' || c == 'b')) {
+        pr_err("sysrq: blocked trigger '%c' from uid=%d\n", c, current_uid().val);
+        fdput(f);
+        return count;
     }
-    return 0;
+    fdput(f);
+    return orig_write_414(fd, buf, count);
 }
-
-static struct kprobe sysrq_kp = {
-    .symbol_name = "__handle_sysrq",
-    .pre_handler = sysrq_handler_pre,
-};
+#endif
 
 void __init ksu_supercalls_init(void)
 {
@@ -334,13 +337,11 @@ void __init ksu_supercalls_init(void)
 
     ksu_supercall_dump_commands();
 
-    rc = register_kprobe(&sysrq_kp);
-    if (rc)
-        pr_err("__handle_sysrq kprobe failed: %d\n", rc);
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
     ksu_syscall_table_hook(__NR_reboot, (syscall_fn_t)ksu_sys_reboot_414,
                            (syscall_fn_t *)&orig_reboot_414);
+    ksu_syscall_table_hook(__NR_write, (syscall_fn_t)ksu_sys_write_414,
+                           (syscall_fn_t *)&orig_write_414);
 #endif
 
     rc = register_kprobe(&reboot_kp);
