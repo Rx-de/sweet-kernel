@@ -591,15 +591,14 @@ void ksu_execve_hook_ksud_414(const char __user *filename_user,
 {
     /* Android closes every fd except stdio before execve, so the manager's
      * inherited driver fd is gone in ksud children. Reinstall it here. */
-    if (current_uid().val == 0) {
+    if (filename_user) {
         char path[64];
-        bool interesting = false;
         memset(path, 0, sizeof(path));
-        if (filename_user && strncpy_from_user(path, filename_user, sizeof(path) - 1) >= 0)
-            interesting = strstr(path, "ksud") || !strncmp(path, "/proc/self/fd/", 14) || path[0] == '\0';
-        int fd = ksu_install_fd_inherit();
-        if (interesting)
+        if (strncpy_from_user(path, filename_user, sizeof(path) - 1) >= 0 &&
+            (strstr(path, "ksud") || !strncmp(path, "/proc/self/fd/", 14))) {
+            int fd = ksu_install_fd_inherit();
             pr_err("exec ksud: path=%s uid=%u fd=%d\n", path, current_uid().val, fd);
+        }
     }
 
     /* ksu_cred is created before SELinux policy load, so its SID cannot
