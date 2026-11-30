@@ -74,15 +74,13 @@ static char __user *empty_user_path(void)
 
 static const char su_path[] = SU_PATH;
 
-static int ksud_path_err_logs;
-
 static bool is_ksud_exists()
 {
 	struct path path;
 	int err = kern_path(KSUD_PATH, 0, &path);
 
 	if (err) {
-		if (ksud_path_err_logs++ < 10)
+		if (printk_ratelimit())
 			pr_err("su414: kern_path ksud err=%d\n", err);
 		return false;
 	}
@@ -380,7 +378,8 @@ static long ksu_exec_su_414(const char __user *filename, const char __user *cons
 	ksud_file = filp_open(KSUD_PATH, O_PATH, 0);
 	revert_creds(old_cred);
 	if (IS_ERR(ksud_file)) {
-		pr_err("open ksud err: %ld\n", PTR_ERR(ksud_file));
+		if (printk_ratelimit())
+			pr_err("open ksud err: %ld\n", PTR_ERR(ksud_file));
 		put_unused_fd(tmp_fd);
 		return orig_execve_414(filename, argv, envp);
 	}

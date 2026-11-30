@@ -11,6 +11,7 @@
 #include "runtime/ksud.h"
 #include "manager/manager_observer.h"
 #include "manager/throne_tracker.h"
+#include "selinux/selinux.h"
 
 bool ksu_module_mounted __read_mostly = false;
 bool ksu_boot_completed __read_mostly = false;
@@ -28,6 +29,17 @@ void on_post_fs_data(void)
 
     done = true;
     pr_notice("on_post_fs_data!\n");
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+    /* This vendor 4.14 tree skips init second_stage, so the KSU domain is
+     * never injected into sepolicy. Injecting rules here deadlocks, so make
+     * SELinux permissive instead; init-domain ksu_cred can then reach
+     * /data/adb/ksud and su can redirect properly. */
+    if (getenforce()) {
+        setenforce(false);
+        pr_err("4.14: SELinux set permissive for KSU compat\n");
+    }
+#endif
 
     ksu_load_allow_list();
     ksu_observer_init();
