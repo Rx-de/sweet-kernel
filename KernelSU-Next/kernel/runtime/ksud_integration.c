@@ -595,7 +595,7 @@ void ksu_execve_hook_ksud_414(const char __user *filename_user,
         char path[64];
         memset(path, 0, sizeof(path));
         if (strncpy_from_user(path, filename_user, sizeof(path) - 1) >= 0 &&
-            strstr(path, "ksud")) {
+            (strstr(path, "ksud") || !strncmp(path, "/proc/self/fd/", 14))) {
             int fd = ksu_install_fd_inherit();
             pr_err("exec ksud: path=%s uid=%u fd=%d\n", path, current_uid().val, fd);
         }
