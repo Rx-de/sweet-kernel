@@ -302,32 +302,75 @@ static ksu_414_reboot_fn orig_reboot_414;
 static long ksu_sys_reboot_414(int magic1, int magic2, unsigned int cmd, unsigned long arg)
 {
     if (cmd == 0xa1b2c3d4u) {
-        pr_err("sys_reboot: swallowed libadbroot sysrq cmd 0x%x\n", cmd);
-        return -EINVAL;
+        /* Pretend success: returning an error makes libadbroot fall back to
+         * signalling init, which is what actually panics this 4.14 tree. */
+        pr_err("sys_reboot: swallowed libadbroot cmd=0x%x uid=%d comm=%s\n",
+               cmd, current_uid().val, current->comm);
+        return 0;
     }
     return orig_reboot_414(magic1, magic2, cmd, arg);
 }
 
 /* libadbroot gives up on sys_reboot() and writes 'i' to /proc/sysrq-trigger.
  * A kprobe on __handle_sysrq() corrupts its single-step slot on this vendor
- * 4.14 tree, so drop the write at the plain-arg syscall entry instead. */
+ * 4.14 tree, so drop all sysrq-trigger writes at the syscall entry instead. */
 typedef long (*ksu_414_write_fn)(unsigned int, const char __user *, size_t);
 static ksu_414_write_fn orig_write_414;
 
 static long ksu_sys_write_414(unsigned int fd, const char __user *buf, size_t count)
 {
     struct fd f = fdget(fd);
-    char c;
+    char c = '?';
 
-    if (f.file && f.file->f_path.dentry && count && !get_user(c, buf) &&
-        !strcmp(f.file->f_path.dentry->d_name.name, "sysrq-trigger") &&
-        (c == 'i' || c == 'b')) {
-        pr_err("sysrq: blocked trigger '%c' from uid=%d\n", c, current_uid().val);
+    if (f.file && f.file->f_path.dentry &&
+        !strcmp(f.file->f_path.dentry->d_name.name, "sysrq-trigger")) {
+        if (count && get_user(c, buf))
+            c = '?';
+        pr_err("sysrq: blocked trigger '%c' from uid=%d comm=%s\n",
+               c, current_uid().val, current->comm);
         fdput(f);
         return count;
     }
     fdput(f);
     return orig_write_414(fd, buf, count);
+}
+
+/* Last fallback: libadbroot signals global init when both reboot paths are
+ * refused. Track and drop those signals before init exits. */
+typedef long (*ksu_414_kill_fn)(int, int);
+typedef long (*ksu_414_tgkill_fn)(int, int, int);
+static ksu_414_kill_fn orig_kill_414;
+static ksu_414_kill_fn orig_tkill_414;
+static ksu_414_tgkill_fn orig_tgkill_414;
+
+static bool ksu_414_block_init_signal(int pid, int sig)
+{
+    if (pid != 1 || current->pid == 1)
+        return false;
+    pr_err("signal: pid=1 sig=%d from uid=%d comm=%s\n",
+           sig, current_uid().val, current->comm);
+    return sig == 127 || sig == 15 || sig == 9 || sig == 3 || sig == 2 || sig == 1;
+}
+
+static long ksu_sys_kill_414(int pid, int sig)
+{
+    if (ksu_414_block_init_signal(pid, sig))
+        return 0;
+    return orig_kill_414(pid, sig);
+}
+
+static long ksu_sys_tkill_414(int pid, int sig)
+{
+    if (ksu_414_block_init_signal(pid, sig))
+        return 0;
+    return orig_tkill_414(pid, sig);
+}
+
+static long ksu_sys_tgkill_414(int tgid, int pid, int sig)
+{
+    if (ksu_414_block_init_signal(pid, sig) || ksu_414_block_init_signal(tgid, sig))
+        return 0;
+    return orig_tgkill_414(tgid, pid, sig);
 }
 #endif
 
@@ -342,6 +385,12 @@ void __init ksu_supercalls_init(void)
                            (syscall_fn_t *)&orig_reboot_414);
     ksu_syscall_table_hook(__NR_write, (syscall_fn_t)ksu_sys_write_414,
                            (syscall_fn_t *)&orig_write_414);
+    ksu_syscall_table_hook(__NR_kill, (syscall_fn_t)ksu_sys_kill_414,
+                           (syscall_fn_t *)&orig_kill_414);
+    ksu_syscall_table_hook(__NR_tkill, (syscall_fn_t)ksu_sys_tkill_414,
+                           (syscall_fn_t *)&orig_tkill_414);
+    ksu_syscall_table_hook(__NR_tgkill, (syscall_fn_t)ksu_sys_tgkill_414,
+                           (syscall_fn_t *)&orig_tgkill_414);
 #endif
 
     rc = register_kprobe(&reboot_kp);
