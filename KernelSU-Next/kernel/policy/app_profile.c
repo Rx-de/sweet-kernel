@@ -77,7 +77,7 @@ void seccomp_filter_release(struct task_struct *tsk);
 static bool has_call_to_spin_lock = false;
 #endif
 
-static void disable_seccomp(void)
+void ksu_disable_seccomp(void)
 {
     struct task_struct *fake;
 
@@ -211,7 +211,7 @@ int escape_with_root_profile(void)
 
     commit_creds(cred);
 
-    disable_seccomp();
+    ksu_disable_seccomp();
 
     if (profile->flags & FLAG_KSU_NO_NEW_PRIVS) {
         set_thread_flag(TIF_KSU_DISABLE_ESCAPE_WITH_ROOT);

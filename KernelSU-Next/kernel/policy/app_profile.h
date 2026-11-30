@@ -11,6 +11,9 @@ int escape_with_root_profile(void);
 
 void escape_to_root_for_init(void);
 
+/* Disable seccomp for the current task (kernels without action cache). */
+void ksu_disable_seccomp(void);
+
 void __init ksu_app_profile_init(void);
 
 #endif
