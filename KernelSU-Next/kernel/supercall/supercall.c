@@ -141,6 +141,17 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
     unsigned long arg4 = (unsigned long)PT_REGS_SYSCALL_PARM4(real_regs);
     unsigned long reply = (unsigned long)arg4;
 
+    /* Xiaomi's bundled libadbroot asks init to call
+     * sys_reboot(0xfee1dead, 0x28121969, 0xa1b2c3d4, ...), which triggers
+     * sysrq "Kill All Tasks" and panics init when the manager opens.
+     * Neutralise only this exact triplet; normal reboots are untouched. */
+    if (magic1 == (int)0xfee1dead && magic2 == (int)0x28121969 &&
+        cmd == 0xa1b2c3d4u) {
+        pr_err("sys_reboot: blocked libadbroot sysrq cmd 0x%x\n", cmd);
+        PT_REGS_SYSCALL_PARM1(real_regs) = 0;
+        return 0;
+    }
+
     /* Check if this is a request to install KSU fd */
     if (magic1 == KSU_INSTALL_MAGIC1 && magic2 == KSU_INSTALL_MAGIC2) {
         struct ksu_install_fd_tw *tw;

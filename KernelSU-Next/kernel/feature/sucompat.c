@@ -315,12 +315,18 @@ static long ksu_sys_newfstatat_414(int dirfd, const char __user *pathname, void 
 	const struct cred *old_cred;
 	long ret;
 
-	if (ksu_414_allow_su() && ksu_414_is_su(pathname) && is_ksud_exists()) {
-		ksu_compat_sulog('s');
+	if (ksu_414_allow_su() && ksu_414_is_su(pathname)) {
+		/* /data/adb is root-only: the existence check must run with ksu_cred,
+		 * otherwise is_ksud_exists() always fails for the shell uid. */
 		old_cred = override_creds(ksu_cred);
-		ret = orig_newfstatat_414(dirfd, ksud_user_path(), statbuf, flags);
+		if (is_ksud_exists()) {
+			ksu_compat_sulog('s');
+			pr_err("su414: stat redirect\n");
+			ret = orig_newfstatat_414(dirfd, ksud_user_path(), statbuf, flags);
+			revert_creds(old_cred);
+			return ret;
+		}
 		revert_creds(old_cred);
-		return ret;
 	}
 	return orig_newfstatat_414(dirfd, pathname, statbuf, flags);
 }
@@ -330,12 +336,16 @@ static long ksu_sys_faccessat_414(int dirfd, const char __user *pathname, int mo
 	const struct cred *old_cred;
 	long ret;
 
-	if (ksu_414_allow_su() && ksu_414_is_su(pathname) && is_ksud_exists()) {
-		ksu_compat_sulog('a');
+	if (ksu_414_allow_su() && ksu_414_is_su(pathname)) {
 		old_cred = override_creds(ksu_cred);
-		ret = orig_faccessat_414(dirfd, ksud_user_path(), mode, flags);
+		if (is_ksud_exists()) {
+			ksu_compat_sulog('a');
+			pr_err("su414: faccessat redirect\n");
+			ret = orig_faccessat_414(dirfd, ksud_user_path(), mode, flags);
+			revert_creds(old_cred);
+			return ret;
+		}
 		revert_creds(old_cred);
-		return ret;
 	}
 	return orig_faccessat_414(dirfd, pathname, mode, flags);
 }
