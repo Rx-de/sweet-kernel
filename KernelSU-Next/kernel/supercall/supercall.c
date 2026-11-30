@@ -309,9 +309,9 @@ static long ksu_sys_reboot_414(int magic1, int magic2, unsigned int cmd, unsigne
 }
 #endif
 
-/* Xiaomi's libadbroot writes the sysrq key 'i' through /proc/sysrq-trigger
- * after its reboot magic is refused. Drop the destructive keys at the common
- * handle_sysrq() entry; 'h' only prints help. */
+/* Xiaomi's libadbroot writes the sysrq key 'i' through /proc/sysrq-trigger,
+ * which calls __handle_sysrq() directly (not handle_sysrq()). Drop destructive
+ * keys at that common entry; 'h' only prints help. */
 static int sysrq_handler_pre(struct kprobe *p, struct pt_regs *regs)
 {
     int key = (int)PT_REGS_PARM1(regs);
@@ -324,7 +324,7 @@ static int sysrq_handler_pre(struct kprobe *p, struct pt_regs *regs)
 }
 
 static struct kprobe sysrq_kp = {
-    .symbol_name = "handle_sysrq",
+    .symbol_name = "__handle_sysrq",
     .pre_handler = sysrq_handler_pre,
 };
 
@@ -336,7 +336,7 @@ void __init ksu_supercalls_init(void)
 
     rc = register_kprobe(&sysrq_kp);
     if (rc)
-        pr_err("sysrq kprobe failed: %d\n", rc);
+        pr_err("__handle_sysrq kprobe failed: %d\n", rc);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
     ksu_syscall_table_hook(__NR_reboot, (syscall_fn_t)ksu_sys_reboot_414,
